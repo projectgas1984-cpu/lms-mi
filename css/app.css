@@ -1,0 +1,61 @@
+body {
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background-color: #f2f6f3;
+  color: #0f172a;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.arabic-text {
+  direction: rtl;
+  text-align: right;
+  font-family: "Traditional Arabic", "Amiri", serif;
+  font-size: 1.45rem;
+  line-height: 2.25rem;
+}
+
+.arabic-inline {
+  font-family: "Traditional Arabic", "Amiri", serif;
+  font-size: 1.35rem;
+  line-height: 2rem;
+  unicode-bidi: isolate;
+}
+
+.madrasah-pattern {
+  background-color: #064e3b;
+  background-image:
+    radial-gradient(rgba(255, 255, 255, 0.08) 1.5px, transparent 1.5px),
+    radial-gradient(rgba(245, 158, 11, 0.12) 1.5px, #064e3b 1.5px);
+  background-size: 28px 28px;
+  background-position: 0 0, 14px 14px;
+}
+
+.admin-pattern {
+  background-color: #0f172a;
+  background-image: radial-gradient(rgba(16, 185, 129, 0.14) 1.5px, transparent 1.5px);
+  background-size: 24px 24px;
+}
+
+/* Transisi halus antar layar */
+.view-fade-in {
+  animation: viewFadeIn 0.22s ease-out;
+}
+
+@keyframes viewFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Sembunyikan scrollbar di tab menu HP namun tetap bisa digeser */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
