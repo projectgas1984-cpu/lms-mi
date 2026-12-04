@@ -8,7 +8,6 @@ let adminPingInterval = null;
 let liveSessionsCache = [];
 let adminLogHistory = [];
 
-// State animasi canvas 2D ruang kelas
 let animFrameId = null;
 let canvasEl = null;
 let ctx = null;
@@ -16,7 +15,6 @@ let simTime = 0;
 let deskHitboxes = [];
 let selectedSessionId = null;
 
-// Karakter guru/pengawas yang berjalan di lorong kelas
 const teacherWalker = {
   x: 220,
   y: 120,
@@ -28,7 +26,6 @@ const teacherWalker = {
   alertText: ""
 };
 
-// Partikel sinyal / telemetri yang bergerak antar-meja & papan kelas
 let signalParticles = [];
 
 function getStatusVisual(s) {
@@ -111,7 +108,6 @@ function drawRoundedRect(context, x, y, w, h, r) {
 }
 
 function drawIsometricRoom(context, width, height) {
-  // Latar belakang lembut
   const bgGrad = context.createLinearGradient(0, 0, 0, height);
   bgGrad.addColorStop(0, "#f8fafc");
   bgGrad.addColorStop(1, "#ecfdf5");
@@ -121,7 +117,6 @@ function drawIsometricRoom(context, width, height) {
   const cx = width * 0.5;
   const topY = 74;
 
-  // Lantai belah ketupat isometrik ruang kelas
   const spanX = Math.min(width * 0.42, 340);
   const spanY = 148;
 
@@ -137,7 +132,6 @@ function drawIsometricRoom(context, width, height) {
   context.strokeStyle = "#cbd5e1";
   context.stroke();
 
-  // Dinding kiri & kanan isometrik
   const wallH = 38;
   context.beginPath();
   context.moveTo(cx - spanX, topY + spanY);
@@ -157,7 +151,6 @@ function drawIsometricRoom(context, width, height) {
   context.fillStyle = "#cbd5e1";
   context.fill();
 
-  // Papan tulis / layar kelas di sisi kiri atas
   context.save();
   context.translate(cx - spanX * 0.52, topY + spanY * 0.36);
   context.transform(0.86, -0.45, 0, 1, 0, 0);
@@ -182,13 +175,11 @@ function drawStudentDeskCharacter(context, session, pos, idx) {
   context.save();
   context.translate(pos.x, pos.y);
 
-  // Bayangan di lantai
   context.beginPath();
   context.ellipse(0, 14, 24, 11, 0, 0, Math.PI * 2);
   context.fillStyle = "rgba(15, 23, 42, 0.10)";
   context.fill();
 
-  // Ring seleksi jika meja dipilih
   if (selectedSessionId === session.id) {
     context.beginPath();
     context.ellipse(0, 14, 29, 14, 0, 0, Math.PI * 2);
@@ -199,7 +190,6 @@ function drawStudentDeskCharacter(context, session, pos, idx) {
     context.setLineDash([]);
   }
 
-  // Meja belajar isometrik
   context.beginPath();
   context.moveTo(0, -4);
   context.lineTo(24, 8);
@@ -212,7 +202,6 @@ function drawStudentDeskCharacter(context, session, pos, idx) {
   context.lineWidth = 1.2;
   context.stroke();
 
-  // Badan & kepala karakter siswa
   const charY = -12 + bob;
   context.fillStyle = vis.key === "OFFLINE" ? "#94a3b8" : "#1e293b";
   drawRoundedRect(context, -8, charY + 6, 16, 12, 5);
@@ -226,7 +215,6 @@ function drawStudentDeskCharacter(context, session, pos, idx) {
   context.lineWidth = 1.5;
   context.stroke();
 
-  // Monitor / perangkat ujian kecil di atas meja
   drawRoundedRect(context, -9, -11 + bob, 18, 12, 2.5);
   context.fillStyle = "#0f172a";
   context.fill();
@@ -235,7 +223,6 @@ function drawStudentDeskCharacter(context, session, pos, idx) {
   context.fillStyle = vis.screen;
   context.fill();
 
-  // Badge status mengambang di atas karakter
   const badgeY = charY - 22 - alertBounce;
   const labelText = `${session.nama.split(" ")[0]} • ${vis.label}`;
   context.font = "bold 9.5px sans-serif";
@@ -293,13 +280,11 @@ function updateAndDrawTeacherWalker(context, width, height, sessions) {
   context.save();
   context.translate(teacherWalker.x, teacherWalker.y);
 
-  // Bayangan guru
   context.beginPath();
   context.ellipse(0, 14, 12, 5.5, 0, 0, Math.PI * 2);
   context.fillStyle = "rgba(15, 23, 42, 0.16)";
   context.fill();
 
-  // Kaki berjalan
   context.strokeStyle = "#0f172a";
   context.lineWidth = 2.6;
   context.beginPath();
@@ -309,12 +294,10 @@ function updateAndDrawTeacherWalker(context, width, height, sessions) {
   context.lineTo(3 + stride, 13);
   context.stroke();
 
-  // Badan guru
   drawRoundedRect(context, -7, -8, 14, 13, 4);
   context.fillStyle = "#047857";
   context.fill();
 
-  // Kepala guru
   context.beginPath();
   context.arc(0, -14, 7.5, 0, Math.PI * 2);
   context.fillStyle = "#fde68a";
@@ -323,7 +306,6 @@ function updateAndDrawTeacherWalker(context, width, height, sessions) {
   context.lineWidth = 1.4;
   context.stroke();
 
-  // Label di atas guru
   context.font = "bold 9.5px sans-serif";
   const w = context.measureText(teacherWalker.alertText).width + 12;
   drawRoundedRect(context, -w / 2, -34, w, 15, 7);
@@ -368,6 +350,15 @@ function updateAndDrawSignals(context, width, topY, sessions) {
 
 function getFilteredSessions() {
   const filterKelas = document.getElementById("liveFilterKelas")?.value || "";
+  return liveSessionsCache.filter(s => {
+    const matchKelas = !filterKelas || String(s.kelas) === filterKelas;
+    const isStillInRoom = s.status !== "SELESAI";
+    return matchKelas && isStillInRoom;
+  });
+}
+
+function getAllClassFilteredSessions() {
+  const filterKelas = document.getElementById("liveFilterKelas")?.value || "";
   return liveSessionsCache.filter(s => !filterKelas || String(s.kelas) === filterKelas);
 }
 
@@ -377,7 +368,7 @@ function renderClassroomLoop() {
   const rect = canvasEl.getBoundingClientRect();
   const dpr = window.devicePixelRatio || 1;
   const targetW = Math.max(320, Math.floor(rect.width || 760));
-  const targetH = Math.max(360, Math.floor(rect.height || 440));
+  const targetH = Math.max(360, Math.floor(rect.height || 420));
 
   if (canvasEl.width !== targetW * dpr || canvasEl.height !== targetH * dpr) {
     canvasEl.width = targetW * dpr;
@@ -401,7 +392,7 @@ function renderClassroomLoop() {
     ctx.fillStyle = "#64748b";
     ctx.font = "bold 13px sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText("Belum ada siswa aktif di ruang kelas ini", targetW * 0.5, targetH * 0.52);
+    ctx.fillText("Tidak ada siswa aktif di ruang kelas saat ini", targetW * 0.5, targetH * 0.52);
   } else {
     const positioned = list.map((s, idx) => {
       const col = idx % cols;
@@ -476,10 +467,12 @@ export function stopGuruLiveMonitor() {
 }
 
 export function renderGuruLiveClassroom() {
-  const list = getFilteredSessions();
-  const countAktif = list.filter(s => s.status === "MENGERJAKAN").length;
-  const countSelesai = list.filter(s => s.status === "SELESAI").length;
-  const countCurang = list.filter(s => Number(s.pindah_tab_count || 0) > 0 && s.status !== "SELESAI").length;
+  const allClassList = getAllClassFilteredSessions();
+  const activeList = getFilteredSessions();
+
+  const countAktif = activeList.filter(s => s.status === "MENGERJAKAN").length;
+  const countSelesai = allClassList.filter(s => s.status === "SELESAI").length;
+  const countCurang = activeList.filter(s => Number(s.pindah_tab_count || 0) > 0).length;
 
   const statEl = document.getElementById("liveBoardStats");
   if (statEl) {
@@ -492,12 +485,12 @@ export function renderGuruLiveClassroom() {
   const rosterEl = document.getElementById("guruLiveRoster");
   if (!rosterEl) return;
 
-  if (list.length === 0) {
-    rosterEl.innerHTML = `<p class="text-xs text-slate-400 col-span-full py-3 text-center">Belum ada peserta ujian aktif.</p>`;
+  if (activeList.length === 0) {
+    rosterEl.innerHTML = `<p class="text-xs text-slate-400 col-span-full py-3 text-center">Tidak ada siswa yang sedang mengerjakan ujian saat ini.</p>`;
     return;
   }
 
-  rosterEl.innerHTML = list
+  rosterEl.innerHTML = activeList
     .map(s => {
       const vis = getStatusVisual(s);
       return `
@@ -527,7 +520,11 @@ export function bukaInspeksiSiswa(docId) {
         <p><b>Status:</b> <span class="px-2 py-0.5 rounded text-xs font-bold ${vis.htmlBadge}">${vis.label}</span></p>
         <p><b>Pelanggaran Pindah Tab:</b> <span class="font-bold text-rose-600">${s.pindah_tab_count || 0} kali</span></p>
       </div>
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2">
+      <div>
+        <label for="inputPeringatanSiswa" class="block text-xs font-semibold text-slate-700 mb-1">Pesan Peringatan untuk Siswa</label>
+        <input id="inputPeringatanSiswa" type="text" value="Harap fokus mengerjakan ujian dan jangan membuka tab lain!" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500" />
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
         <button onclick="kirimPerintahSiswa('${s.id}', 'TEGUR')" class="py-2.5 px-3 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs">📢 Kirim Teguran</button>
         <button onclick="kirimPerintahSiswa('${s.id}', 'PAKSA_SELESAI')" class="py-2.5 px-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs">⛔ Paksa Selesai Ujian</button>
       </div>
@@ -537,24 +534,29 @@ export function bukaInspeksiSiswa(docId) {
 
 export async function kirimPerintahSiswa(docId, tipe) {
   if (tipe === "TEGUR") {
-    const pesan = await askPrompt({
-      title: "Kirim Teguran ke Layar Siswa",
-      label: "Pesan peringatan:",
-      defaultValue: "Harap fokus mengerjakan ujian dan jangan membuka tab lain!"
-    });
-    if (!pesan) return;
+    const inputEl = document.getElementById("inputPeringatanSiswa");
+    let pesan = inputEl ? inputEl.value.trim() : "";
+    if (!pesan) {
+      pesan = (await askPrompt({
+        title: "Kirim Teguran ke Layar Siswa",
+        label: "Pesan peringatan:",
+        defaultValue: "Harap fokus mengerjakan ujian dan jangan membuka tab lain!"
+      })) || "";
+    }
+    if (!pesan.trim()) return showToast("Pesan peringatan tidak boleh kosong.", "warn");
+
     await fsUpdateDoc("sesi_ujian_live", docId, {
       perintah: "TEGUR",
-      pesan_perintah: pesan,
-      perintah_id: "CMD_" + Date.now()
+      pesan_perintah: pesan.trim(),
+      perintah_id: "CMD_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6)
     });
     document.getElementById("detailModal").classList.add("hidden");
-    showToast("Teguran dikirim ke layar siswa.");
+    showToast("Teguran terkirim ke perangkat siswa.");
   } else if (tipe === "PAKSA_SELESAI") {
     askConfirm("Yakin ingin memaksa ujian siswa ini selesai dan mengirim jawabannya sekarang?", async () => {
       await fsUpdateDoc("sesi_ujian_live", docId, {
         perintah: "PAKSA_SELESAI",
-        perintah_id: "CMD_" + Date.now()
+        perintah_id: "CMD_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6)
       });
       document.getElementById("detailModal").classList.add("hidden");
       showToast("Perintah paksa selesai dikirim.");
@@ -568,7 +570,7 @@ export function startAdminLiveMonitor() {
   if (unsubAdminLive) unsubAdminLive();
   unsubAdminLive = fsListenQuery("sesi_ujian_live", [], rows => {
     const aktif = rows.filter(r => r.status === "MENGERJAKAN").length;
-    const curang = rows.filter(r => Number(r.pindah_tab_count || 0) > 0).length;
+    const curang = rows.filter(r => Number(r.pindah_tab_count || 0) > 0 && r.status !== "SELESAI").length;
 
     const cAktif = document.getElementById("itCountAktif");
     const cCurang = document.getElementById("itCountCurang");
