@@ -50,7 +50,7 @@ async function ensureCropperJs() {
 }
 
 export function switchGuruTab(tab) {
-  ["BERANDA", "BUAT", "BANK", "MATERI", "NILAI", "PERINGKAT"].forEach(t => {
+  ["BERANDA", "BUAT", "BANK", "MATERI", "NILAI", "PERINGKAT", "LIVE"].forEach(t => {
     const cap = t.charAt(0) + t.slice(1).toLowerCase();
     const panel = document.getElementById("guruPanel" + cap);
     if (panel) panel.classList.toggle("hidden", t !== tab);
@@ -78,6 +78,8 @@ export function switchGuruTab(tab) {
   if (tab === "PERINGKAT") loadLeaderboard("guruLeaderboardBody", "guruPodiumBox");
   if (tab === "NILAI") renderGuruChart("guruNilaiChart", "guruChartInstance");
   if (tab === "BERANDA") renderGuruChart("guruBerandaChart", "guruBerandaChartInstance");
+  if (tab === "LIVE" && window.startGuruLiveMonitor) window.startGuruLiveMonitor();
+  else if (window.stopGuruLiveMonitor) window.stopGuruLiveMonitor();
 }
 
 export async function loadGuruDashboard(targetTab = "BERANDA") {
