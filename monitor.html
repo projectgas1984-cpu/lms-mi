@@ -95,8 +95,10 @@
   </main>
 
   <script type="module">
-    import { startPublicMonitor } from "./js/live_monitor.js";
+    import { startPublicMonitor, toggleLiveAudioAlert } from "./js/live_monitor.js?v=2";
 
+    window.toggleLiveAudioAlert = toggleLiveAudioAlert;
+    
     function updateClock() {
       const el = document.getElementById("liveClock");
       if (el) el.innerText = new Date().toLocaleTimeString("id-ID");
