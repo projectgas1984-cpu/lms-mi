@@ -26,7 +26,7 @@ const ADMIN_TAB_TITLES = {
 
 export function switchAdminTab(tab) {
   activeAdminTab = tab;
-  ["BERANDA", "SISWA", "GURU", "MAPEL", "MAINT"].forEach(t => {
+  ["BERANDA", "SISWA", "GURU", "MAPEL", "MAINT";"LIVE"].forEach(t => {
     const cap = t.charAt(0) + t.slice(1).toLowerCase();
     const panel = document.getElementById("adminPanel" + cap);
     if (panel) panel.classList.toggle("hidden", t !== tab);
@@ -50,6 +50,8 @@ export function switchAdminTab(tab) {
 
   const titleEl = document.getElementById("adminPageTitle");
   if (titleEl) titleEl.innerText = ADMIN_TAB_TITLES[tab] || "Panel Admin";
+  if (tab === "LIVE" && window.startAdminLiveMonitor) window.startAdminLiveMonitor();
+  else if (window.stopAdminLiveMonitor) window.stopAdminLiveMonitor();
 }
 
 export async function loadAdminDashboard(targetTab = "BERANDA") {
