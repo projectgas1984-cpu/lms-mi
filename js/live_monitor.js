@@ -8,6 +8,40 @@ let adminPingInterval = null;
 let liveSessionsCache = [];
 let adminLogHistory = [];
 let isReadOnlyDisplay = false;
+let isAudioAlertEnabled = false;
+let knownTabAlertCount = {};
+
+function playAlertBeep() {
+  if (!isAudioAlertEnabled) return;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const actx = new AudioCtx();
+    const osc = actx.createOscillator();
+    const gain = actx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(880, actx.currentTime);
+    gain.gain.setValueAtTime(0.08, actx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, actx.currentTime + 0.35);
+    osc.connect(gain);
+    gain.connect(actx.destination);
+    osc.start();
+    osc.stop(actx.currentTime + 0.35);
+  } catch (_) {}
+}
+
+export function toggleLiveAudioAlert() {
+  isAudioAlertEnabled = !isAudioAlertEnabled;
+  const btn = document.getElementById("btnToggleAudioAlert");
+  if (btn) {
+    btn.innerText = isAudioAlertEnabled ? "🔊 Suara Peringatan: ON" : "🔇 Suara Peringatan: OFF";
+    btn.className = isAudioAlertEnabled
+      ? "px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold transition"
+      : "px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 transition";
+  }
+  if (isAudioAlertEnabled) playAlertBeep();
+  return isAudioAlertEnabled;
+}
 
 // State Animasi Ruang Kelas 2D (Guru)
 let animFrameId = null;
@@ -477,6 +511,17 @@ export function startGuruLiveMonitor(readOnly = false) {
     "sesi_ujian_live",
     [],
     rows => {
+      // --- TAMBAHAN PENGECEKAN PINDAH TAB ---
+      rows.forEach(r => {
+        const prev = knownTabAlertCount[r.id] || 0;
+        const curr = Number(r.pindah_tab_count || 0);
+        if (curr > prev && r.status !== "SELESAI") {
+          playAlertBeep();
+        }
+        knownTabAlertCount[r.id] = curr;
+      });
+      // --------------------------------------
+
       liveSessionsCache = rows;
       renderGuruLiveClassroom();
     },
