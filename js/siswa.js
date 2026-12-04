@@ -57,7 +57,9 @@ export function switchSiswaTab(tab) {
 export async function loadSiswaDashboard(targetTab = "BERANDA") {
   const user = getCurrentUser();
   if (!user) return;
-
+  if (window.resumeActiveCBT && (await window.resumeActiveCBT())) {
+    return;
+  }
   const avatarHtml = renderAvatarHTML(user.foto, user.nama);
   document.getElementById("siswaAvatarHeader").innerHTML = avatarHtml;
   document.getElementById("siswaNama").innerText = user.nama;
