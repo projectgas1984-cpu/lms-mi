@@ -978,9 +978,12 @@
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 class="font-bold text-lg">🖥️ Ruang Server & Monitoring Jaringan IT 2D</h3>
-                <p class="text-xs text-slate-300">Pemantauan latensi database, beban CBT aktif, dan log lalu-lintas langsung</p>
+                <p class="text-xs text-slate-300">Pemantauan latensi database, gelombang WiFi, aliran kabel data & beban CBT aktif</p>
               </div>
               <button onclick="tesPingJaringanIT()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold">🔄 Tes Ping Sekarang</button>
+            </div>
+            <div class="rounded-xl overflow-hidden border border-slate-700/80 bg-slate-950">
+              <canvas id="adminLiveCanvas" width="800" height="380" class="w-full h-[380px] cursor-pointer block"></canvas>
             </div>
             <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div class="p-3.5 rounded-xl bg-white/10 border border-white/10">
