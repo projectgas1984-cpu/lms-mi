@@ -8,12 +8,28 @@ let adminPingInterval = null;
 let liveSessionsCache = [];
 let adminLogHistory = [];
 
+// State Animasi Ruang Kelas 2D (Guru)
 let animFrameId = null;
 let canvasEl = null;
 let ctx = null;
 let simTime = 0;
 let deskHitboxes = [];
 let selectedSessionId = null;
+
+// State Animasi Ruang Server & IT 2D (Admin)
+let adminAnimFrameId = null;
+let adminCanvasEl = null;
+let adminCtx = null;
+let adminSimTime = 0;
+let adminPackets = [];
+let adminStats = {
+  fsMs: 0,
+  gasMs: 0,
+  fsOk: true,
+  gasOk: true,
+  aktif: 0,
+  curang: 0
+};
 
 const teacherWalker = {
   x: 220,
@@ -24,6 +40,16 @@ const teacherWalker = {
   facing: 1,
   walkPhase: 0,
   alertText: ""
+};
+
+const itOperatorWalker = {
+  x: 380,
+  y: 250,
+  targetX: 280,
+  targetY: 200,
+  speed: 0.95,
+  walkPhase: 0,
+  label: "Operator IT"
 };
 
 let signalParticles = [];
@@ -107,6 +133,8 @@ function drawRoundedRect(context, x, y, w, h, r) {
   context.closePath();
 }
 
+/* ================= RUANG KELAS 2D (GURU) ================= */
+
 function drawIsometricRoom(context, width, height) {
   const bgGrad = context.createLinearGradient(0, 0, 0, height);
   bgGrad.addColorStop(0, "#f8fafc");
@@ -116,7 +144,6 @@ function drawIsometricRoom(context, width, height) {
 
   const cx = width * 0.5;
   const topY = 74;
-
   const spanX = Math.min(width * 0.42, 340);
   const spanY = 148;
 
@@ -270,7 +297,6 @@ function updateAndDrawTeacherWalker(context, width, height, sessions) {
     teacherWalker.x += (dx / dist) * teacherWalker.speed;
     teacherWalker.y += (dy / dist) * teacherWalker.speed;
     teacherWalker.walkPhase += 0.22;
-    if (Math.abs(dx) > 0.4) teacherWalker.facing = dx >= 0 ? 1 : -1;
   } else {
     teacherWalker.walkPhase = 0;
   }
@@ -399,12 +425,7 @@ function renderClassroomLoop() {
       const row = Math.floor(idx / cols);
       const pos = toIso(originX, originY, col, row);
       const item = { ...s, _pos: pos };
-      deskHitboxes.push({
-        id: s.id,
-        x: pos.x,
-        y: pos.y + 4,
-        radius: 30
-      });
+      deskHitboxes.push({ id: s.id, x: pos.x, y: pos.y + 4, radius: 30 });
       return item;
     });
 
@@ -537,11 +558,12 @@ export async function kirimPerintahSiswa(docId, tipe) {
     const inputEl = document.getElementById("inputPeringatanSiswa");
     let pesan = inputEl ? inputEl.value.trim() : "";
     if (!pesan) {
-      pesan = (await askPrompt({
-        title: "Kirim Teguran ke Layar Siswa",
-        label: "Pesan peringatan:",
-        defaultValue: "Harap fokus mengerjakan ujian dan jangan membuka tab lain!"
-      })) || "";
+      pesan =
+        (await askPrompt({
+          title: "Kirim Teguran ke Layar Siswa",
+          label: "Pesan peringatan:",
+          defaultValue: "Harap fokus mengerjakan ujian dan jangan membuka tab lain!"
+        })) || "";
     }
     if (!pesan.trim()) return showToast("Pesan peringatan tidak boleh kosong.", "warn");
 
@@ -564,13 +586,360 @@ export async function kirimPerintahSiswa(docId, tipe) {
   }
 }
 
-/* ================= RUANG SERVER & JARINGAN IT 2D (ADMIN) ================= */
+/* ================= RUANG SERVER & JARINGAN IT 2D ISOMETRIK (ADMIN) ================= */
+
+function drawServerRack(context, x, y, label, isOnline, tickOffset) {
+  context.save();
+  context.translate(x, y);
+
+  // Bayangan rak
+  context.beginPath();
+  context.ellipse(0, 16, 28, 12, 0, 0, Math.PI * 2);
+  context.fillStyle = "rgba(2, 6, 23, 0.45)";
+  context.fill();
+
+  // Badan rak server isometrik
+  drawRoundedRect(context, -22, -46, 44, 60, 5);
+  context.fillStyle = "#1e293b";
+  context.fill();
+  context.lineWidth = 2;
+  context.strokeStyle = isOnline ? "#10b981" : "#ef4444";
+  context.stroke();
+
+  // Slot blade server + LED berkedip
+  for (let i = 0; i < 4; i++) {
+    const sy = -38 + i * 12;
+    drawRoundedRect(context, -16, sy, 32, 8, 2);
+    context.fillStyle = "#0f172a";
+    context.fill();
+
+    const blink = Math.sin(adminSimTime * 0.14 + tickOffset + i * 1.4) > 0;
+    context.beginPath();
+    context.arc(-10, sy + 4, 2, 0, Math.PI * 2);
+    context.fillStyle = !isOnline ? "#ef4444" : blink ? "#34d399" : "#065f46";
+    context.fill();
+
+    context.beginPath();
+    context.arc(-3, sy + 4, 2, 0, Math.PI * 2);
+    context.fillStyle = adminStats.aktif > 0 && blink ? "#fbbf24" : "#334155";
+    context.fill();
+  }
+
+  // Label rak
+  context.font = "bold 9.5px sans-serif";
+  const tw = context.measureText(label).width + 12;
+  drawRoundedRect(context, -tw / 2, -64, tw, 15, 7);
+  context.fillStyle = isOnline ? "#064e3b" : "#7f1d1d";
+  context.fill();
+  context.fillStyle = "#ffffff";
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  context.fillText(label, 0, -56.5);
+
+  context.restore();
+}
+
+function drawWifiRouterNode(context, x, y) {
+  context.save();
+  context.translate(x, y);
+
+  // Gelombang WiFi animatif memancar ke atas
+  for (let w = 0; w < 3; w++) {
+    const phase = ((adminSimTime * 0.03 + w * 0.33) % 1);
+    const radius = 10 + phase * 28;
+    const alpha = (1 - phase) * 0.75;
+    context.beginPath();
+    context.arc(0, -18, radius, Math.PI * 1.2, Math.PI * 1.8);
+    context.strokeStyle = `rgba(52, 211, 153, ${alpha})`;
+    context.lineWidth = 2.4;
+    context.stroke();
+  }
+
+  // Antena router
+  context.strokeStyle = "#cbd5e1";
+  context.lineWidth = 2.5;
+  context.beginPath();
+  context.moveTo(-8, -4);
+  context.lineTo(-10, -18);
+  context.moveTo(8, -4);
+  context.lineTo(10, -18);
+  context.stroke();
+
+  // Bodi router
+  drawRoundedRect(context, -18, -6, 36, 14, 4);
+  context.fillStyle = "#0f172a";
+  context.fill();
+  context.strokeStyle = "#38bdf8";
+  context.lineWidth = 1.5;
+  context.stroke();
+
+  // Lampu indikator router
+  const pulse = Math.sin(adminSimTime * 0.2) > 0;
+  context.beginPath();
+  context.arc(-8, 1, 2.2, 0, Math.PI * 2);
+  context.fillStyle = pulse ? "#38bdf8" : "#0284c7";
+  context.fill();
+  context.beginPath();
+  context.arc(0, 1, 2.2, 0, Math.PI * 2);
+  context.fillStyle = "#34d399";
+  context.fill();
+
+  context.font = "bold 9px sans-serif";
+  context.fillStyle = "#bae6fd";
+  context.textAlign = "center";
+  context.fillText("ROUTER WiFi", 0, 20);
+
+  context.restore();
+}
+
+function drawOperatorDeskAndCharacter(context, x, y) {
+  context.save();
+  context.translate(x, y);
+
+  // Meja Operator IT
+  context.beginPath();
+  context.moveTo(0, -8);
+  context.lineTo(36, 10);
+  context.lineTo(0, 28);
+  context.lineTo(-36, 10);
+  context.closePath();
+  context.fillStyle = "#334155";
+  context.fill();
+  context.strokeStyle = "#64748b";
+  context.lineWidth = 1.5;
+  context.stroke();
+
+  // Dual Monitor IT
+  drawRoundedRect(context, -22, -20, 20, 14, 2);
+  context.fillStyle = "#0f172a";
+  context.fill();
+  drawRoundedRect(context, -20, -18, 16, 10, 1);
+  context.fillStyle = "#10b981";
+  context.fill();
+
+  drawRoundedRect(context, 2, -20, 20, 14, 2);
+  context.fillStyle = "#0f172a";
+  context.fill();
+  drawRoundedRect(context, 4, -18, 16, 10, 1);
+  context.fillStyle = adminStats.curang > 0 ? "#ef4444" : "#38bdf8";
+  context.fill();
+
+  context.restore();
+
+  // Gerakan Operator IT berjalan antara meja dan rak server
+  const dx = itOperatorWalker.targetX - itOperatorWalker.x;
+  const dy = itOperatorWalker.targetY - itOperatorWalker.y;
+  const dist = Math.hypot(dx, dy);
+
+  if (dist > 2) {
+    itOperatorWalker.x += (dx / dist) * itOperatorWalker.speed;
+    itOperatorWalker.y += (dy / dist) * itOperatorWalker.speed;
+    itOperatorWalker.walkPhase += 0.2;
+  } else {
+    itOperatorWalker.walkPhase = 0;
+    if (Math.random() < 0.02) {
+      const spots = [
+        { x: x - 44, y: y + 12, label: "Monitor Jaringan" },
+        { x: x - 140, y: y - 30, label: "Cek Server Firestore" },
+        { x: x + 135, y: y - 35, label: "Cek Server GAS" }
+      ];
+      const next = spots[Math.floor(Math.random() * spots.length)];
+      itOperatorWalker.targetX = next.x;
+      itOperatorWalker.targetY = next.y;
+      itOperatorWalker.label = next.label;
+    }
+  }
+
+  const stride = Math.sin(itOperatorWalker.walkPhase) * 3;
+  context.save();
+  context.translate(itOperatorWalker.x, itOperatorWalker.y);
+
+  context.beginPath();
+  context.ellipse(0, 14, 11, 5, 0, 0, Math.PI * 2);
+  context.fillStyle = "rgba(2, 6, 23, 0.45)";
+  context.fill();
+
+  context.strokeStyle = "#cbd5e1";
+  context.lineWidth = 2.5;
+  context.beginPath();
+  context.moveTo(-3, 4);
+  context.lineTo(-3 - stride, 13);
+  context.moveTo(3, 4);
+  context.lineTo(3 + stride, 13);
+  context.stroke();
+
+  drawRoundedRect(context, -7, -8, 14, 13, 4);
+  context.fillStyle = "#0284c7";
+  context.fill();
+
+  context.beginPath();
+  context.arc(0, -14, 7.5, 0, Math.PI * 2);
+  context.fillStyle = "#fde68a";
+  context.fill();
+  context.strokeStyle = "#0f172a";
+  context.lineWidth = 1.4;
+  context.stroke();
+
+  context.font = "bold 9px sans-serif";
+  const lw = context.measureText(itOperatorWalker.label).width + 12;
+  drawRoundedRect(context, -lw / 2, -33, lw, 14, 7);
+  context.fillStyle = "#0f172a";
+  context.fill();
+  context.strokeStyle = "#38bdf8";
+  context.lineWidth = 1;
+  context.stroke();
+  context.fillStyle = "#e0f2fe";
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  context.fillText(itOperatorWalker.label, 0, -26);
+
+  context.restore();
+}
+
+function drawNetworkCablesAndPackets(context, nodes) {
+  const links = [
+    { from: nodes.firestore, to: nodes.router, color: adminStats.fsOk ? "#10b981" : "#ef4444" },
+    { from: nodes.gas, to: nodes.router, color: adminStats.gasOk ? "#f59e0b" : "#ef4444" },
+    { from: nodes.router, to: nodes.desk, color: "#38bdf8" }
+  ];
+
+  // Gambar kabel jaringan
+  links.forEach(l => {
+    context.beginPath();
+    context.moveTo(l.from.x, l.from.y);
+    context.lineTo(l.to.x, l.to.y);
+    context.strokeStyle = "rgba(148, 163, 184, 0.35)";
+    context.lineWidth = 3;
+    context.stroke();
+
+    context.beginPath();
+    context.setLineDash([5, 5]);
+    context.lineDashOffset = -adminSimTime * 0.6;
+    context.moveTo(l.from.x, l.from.y);
+    context.lineTo(l.to.x, l.to.y);
+    context.strokeStyle = l.color;
+    context.lineWidth = 1.5;
+    context.stroke();
+    context.setLineDash([]);
+  });
+
+  // Munculkan paket data bercahaya di sepanjang kabel
+  if (adminPackets.length < 10 && Math.random() < 0.12) {
+    const link = links[Math.floor(Math.random() * links.length)];
+    const reverse = Math.random() > 0.5;
+    adminPackets.push({
+      ax: reverse ? link.to.x : link.from.x,
+      ay: reverse ? link.to.y : link.from.y,
+      bx: reverse ? link.from.x : link.to.x,
+      by: reverse ? link.from.y : link.to.y,
+      t: 0,
+      speed: 0.025 + Math.random() * 0.02,
+      color: link.color
+    });
+  }
+
+  adminPackets = adminPackets.filter(p => p.t < 1);
+  adminPackets.forEach(p => {
+    p.t += p.speed;
+    const px = p.ax + (p.bx - p.ax) * p.t;
+    const py = p.ay + (p.by - p.ay) * p.t;
+
+    context.beginPath();
+    context.arc(px, py, 3.6, 0, Math.PI * 2);
+    context.fillStyle = p.color;
+    context.fill();
+  });
+}
+
+function renderAdminITLoop() {
+  if (!adminCanvasEl || !adminCtx) return;
+
+  const rect = adminCanvasEl.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.max(320, Math.floor(rect.width || 760));
+  const h = Math.max(340, Math.floor(rect.height || 380));
+
+  if (adminCanvasEl.width !== w * dpr || adminCanvasEl.height !== h * dpr) {
+    adminCanvasEl.width = w * dpr;
+    adminCanvasEl.height = h * dpr;
+  }
+
+  adminCtx.save();
+  adminCtx.scale(dpr, dpr);
+  adminSimTime += 1;
+
+  // Latar ruang server gelap
+  const grad = adminCtx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, "#020617");
+  grad.addColorStop(1, "#0f172a");
+  adminCtx.fillStyle = grad;
+  adminCtx.fillRect(0, 0, w, h);
+
+  // Lantai ruang IT isometrik
+  const cx = w * 0.5;
+  const topY = 54;
+  const spanX = Math.min(w * 0.43, 340);
+  const spanY = 138;
+
+  adminCtx.beginPath();
+  adminCtx.moveTo(cx, topY);
+  adminCtx.lineTo(cx + spanX, topY + spanY);
+  adminCtx.lineTo(cx, topY + spanY * 2);
+  adminCtx.lineTo(cx - spanX, topY + spanY);
+  adminCtx.closePath();
+  adminCtx.fillStyle = "#111827";
+  adminCtx.fill();
+  adminCtx.strokeStyle = "#1e293b";
+  adminCtx.lineWidth = 2.5;
+  adminCtx.stroke();
+
+  const nodes = {
+    firestore: { x: cx - spanX * 0.42, y: topY + spanY * 0.85 },
+    gas: { x: cx + spanX * 0.42, y: topY + spanY * 0.85 },
+    router: { x: cx, y: topY + spanY * 0.52 },
+    desk: { x: cx, y: topY + spanY * 1.48 }
+  };
+
+  drawNetworkCablesAndPackets(adminCtx, nodes);
+  drawServerRack(
+    adminCtx,
+    nodes.firestore.x,
+    nodes.firestore.y,
+    `FIRESTORE (${adminStats.fsMs || "--"}ms)`,
+    adminStats.fsOk,
+    0
+  );
+  drawServerRack(
+    adminCtx,
+    nodes.gas.x,
+    nodes.gas.y,
+    `APPS SCRIPT (${adminStats.gasMs || "--"}ms)`,
+    adminStats.gasOk,
+    2.5
+  );
+  drawWifiRouterNode(adminCtx, nodes.router.x, nodes.router.y);
+  drawOperatorDeskAndCharacter(adminCtx, nodes.desk.x, nodes.desk.y);
+
+  adminCtx.restore();
+  adminAnimFrameId = requestAnimationFrame(renderAdminITLoop);
+}
 
 export function startAdminLiveMonitor() {
+  adminCanvasEl = document.getElementById("adminLiveCanvas");
+  if (adminCanvasEl) {
+    adminCtx = adminCanvasEl.getContext("2d");
+    adminCanvasEl.onclick = () => tesPingJaringanIT();
+    if (!adminAnimFrameId) {
+      adminAnimFrameId = requestAnimationFrame(renderAdminITLoop);
+    }
+  }
+
   if (unsubAdminLive) unsubAdminLive();
   unsubAdminLive = fsListenQuery("sesi_ujian_live", [], rows => {
     const aktif = rows.filter(r => r.status === "MENGERJAKAN").length;
     const curang = rows.filter(r => Number(r.pindah_tab_count || 0) > 0 && r.status !== "SELESAI").length;
+    adminStats.aktif = aktif;
+    adminStats.curang = curang;
 
     const cAktif = document.getElementById("itCountAktif");
     const cCurang = document.getElementById("itCountCurang");
@@ -600,6 +969,10 @@ export function stopAdminLiveMonitor() {
     clearInterval(adminPingInterval);
     adminPingInterval = null;
   }
+  if (adminAnimFrameId) {
+    cancelAnimationFrame(adminAnimFrameId);
+    adminAnimFrameId = null;
+  }
 }
 
 export async function tesPingJaringanIT() {
@@ -611,9 +984,13 @@ export async function tesPingJaringanIT() {
   try {
     await fsGetDoc("pengaturan_sistem", "status");
     const ms = Math.round(performance.now() - t0);
+    adminStats.fsMs = ms;
+    adminStats.fsOk = true;
     fsEl.innerText = `${ms} ms`;
     fsEl.className = ms < 350 ? "text-xl font-extrabold text-emerald-400" : "text-xl font-extrabold text-amber-400";
   } catch {
+    adminStats.fsMs = 0;
+    adminStats.fsOk = false;
     fsEl.innerText = "ERR";
     fsEl.className = "text-xl font-extrabold text-rose-400";
   }
@@ -622,9 +999,13 @@ export async function tesPingJaringanIT() {
   try {
     await callGAS("ping");
     const msGas = Math.round(performance.now() - t1);
+    adminStats.gasMs = msGas;
+    adminStats.gasOk = true;
     gasEl.innerText = `${msGas} ms`;
     gasEl.className = msGas < 1500 ? "text-xl font-extrabold text-emerald-400" : "text-xl font-extrabold text-amber-400";
   } catch {
+    adminStats.gasMs = 0;
+    adminStats.gasOk = false;
     gasEl.innerText = "STANDBY";
     gasEl.className = "text-xl font-extrabold text-amber-400";
   }
