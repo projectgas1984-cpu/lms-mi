@@ -28,6 +28,15 @@ let cropperInstance = null;
 let activeCropIdx = null;
 let activeKoreksiDocId = null;
 
+const GURU_TAB_TITLES = {
+  BERANDA: "Beranda Guru",
+  BUAT: "Scan LKS & Buat Soal",
+  BANK: "Bank Soal & Paket Ujian",
+  MATERI: "Manajemen Bahan Ajar",
+  NILAI: "Rekap Nilai & Koreksi",
+  PERINGKAT: "Papan Peringkat Siswa"
+};
+
 async function ensurePdfJs() {
   await loadScriptOnce(PDFJS_URL);
   if (window.pdfjsLib) {
@@ -43,13 +52,30 @@ async function ensureCropperJs() {
 export function switchGuruTab(tab) {
   ["BERANDA", "BUAT", "BANK", "MATERI", "NILAI", "PERINGKAT"].forEach(t => {
     const cap = t.charAt(0) + t.slice(1).toLowerCase();
-    document.getElementById("guruPanel" + cap).classList.toggle("hidden", t !== tab);
-    document.getElementById("gTab" + cap).className =
-      t === tab
-        ? "px-3.5 py-1.5 rounded-xl font-semibold bg-emerald-700 text-white whitespace-nowrap"
-        : "px-3.5 py-1.5 rounded-xl font-semibold hover:bg-emerald-50 whitespace-nowrap";
+    const panel = document.getElementById("guruPanel" + cap);
+    if (panel) panel.classList.toggle("hidden", t !== tab);
+
+    const sideBtn = document.getElementById("gSide" + cap);
+    if (sideBtn) {
+      sideBtn.className =
+        t === tab
+          ? "w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-sm font-semibold bg-emerald-700 text-white shadow-xs transition"
+          : "w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-emerald-50 hover:text-emerald-800 transition";
+    }
+
+    const botBtn = document.getElementById("gBot" + cap);
+    if (botBtn) {
+      botBtn.className =
+        t === tab
+          ? "relative flex-1 flex flex-col items-center justify-center py-1.5 text-emerald-700 font-bold"
+          : "relative flex-1 flex flex-col items-center justify-center py-1.5 text-slate-400 hover:text-slate-600 font-medium";
+    }
   });
-  if (tab === "PERINGKAT") loadLeaderboard("guruLeaderboardBody");
+
+  const titleEl = document.getElementById("guruPageTitle");
+  if (titleEl) titleEl.innerText = GURU_TAB_TITLES[tab] || "Panel Guru";
+
+  if (tab === "PERINGKAT") loadLeaderboard("guruLeaderboardBody", "guruPodiumBox");
   if (tab === "NILAI") renderGuruChart("guruNilaiChart", "guruChartInstance");
   if (tab === "BERANDA") renderGuruChart("guruBerandaChart", "guruBerandaChartInstance");
 }
@@ -58,7 +84,7 @@ export async function loadGuruDashboard(targetTab = "BERANDA") {
   const user = getCurrentUser();
   if (!user) return;
 
-  showLoading("Memuat beranda guru...");
+  showLoading("Memuat ruang kerja guru...");
   try {
     const [mapelDocs, ujianDocs, materiDocs, nilaiDocs] = await Promise.all([
       fsGetAll("master_mapel"),
@@ -127,20 +153,58 @@ export async function loadGuruDashboard(targetTab = "BERANDA") {
     guruData = { mapelMaster, ujianList, materiList, nilaiList };
 
     document.getElementById("guruNama").innerText = user.nama;
-    document.getElementById("guruHeroNama").innerText = "Selamat Datang, " + user.nama;
+    document.getElementById("guruHeroNama").innerText = "Assalamu'alaikum, " + user.nama;
     showView("viewGuru");
 
-    const perluTindakan = nilaiList.filter(
+    const antrean = nilaiList.filter(
       n => String(n.Status_Koreksi).includes("Menunggu") || n.Izin_Ulang === "DIMINTA"
-    ).length;
+    );
+    const perluTindakan = antrean.length;
 
     document.getElementById("kpiGuruUjian").innerText = ujianList.length;
     document.getElementById("kpiGuruMateri").innerText = materiList.length;
     document.getElementById("kpiGuruKoreksi").innerText = perluTindakan;
     document.getElementById("kpiGuruSubmit").innerText = nilaiList.length;
 
+    const sideBadge = document.getElementById("gSideNilaiBadge");
+    const botBadge = document.getElementById("gBotNilaiBadge");
+    if (sideBadge) {
+      sideBadge.innerText = perluTindakan;
+      sideBadge.classList.toggle("hidden", perluTindakan === 0);
+    }
+    if (botBadge) {
+      botBadge.innerText = perluTindakan;
+      botBadge.classList.toggle("hidden", perluTindakan === 0);
+    }
+
     if (window.motionAnimate) {
-      window.motionAnimate(".guru-kpi", { opacity: [0, 1], y: [12, 0] }, { duration: 0.3 });
+      window.motionAnimate(".guru-kpi", { opacity: [0, 1], y: [8, 0] }, { duration: 0.25 });
+    }
+
+    // Kotak Perlu Tindakan Segera (Actionable Inbox)
+    const inboxEl = document.getElementById("guruActionInbox");
+    if (inboxEl) {
+      inboxEl.innerHTML =
+        antrean.length === 0
+          ? `<div class="p-4 rounded-xl bg-emerald-50/50 border border-emerald-100 text-xs text-emerald-800 flex items-center gap-2.5"><span class="text-base">✓</span><span>Tidak ada antrean koreksi esai maupun permintaan izin ulang saat ini.</span></div>`
+          : antrean
+              .slice(0, 6)
+              .map(n => {
+                const butuhEsai = String(n.Status_Koreksi).includes("Menunggu");
+                const butuhIzin = n.Izin_Ulang === "DIMINTA";
+                return `
+                <div class="p-3 rounded-xl bg-amber-50/60 border border-amber-200/80 flex flex-wrap items-center justify-between gap-2">
+                  <div class="min-w-0">
+                    <p class="font-bold text-slate-900 text-xs truncate">${n.Nama} (Kelas ${n.Kelas})</p>
+                    <p class="text-[11px] text-slate-600 truncate">${n.Judul_Ujian}</p>
+                  </div>
+                  <div class="flex flex-wrap gap-1.5 shrink-0">
+                    ${butuhEsai ? `<button onclick="bukaKoreksiModal('${n.Doc_ID}')" class="px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-semibold">✍️ Koreksi</button>` : ""}
+                    ${butuhIzin ? `<button onclick="setujuiUlang('${n.Doc_ID}')" class="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-semibold">✓ Izinkan Ulang</button>` : ""}
+                  </div>
+                </div>`;
+              })
+              .join("");
     }
 
     const recent = [...nilaiList].reverse().slice(0, 5);
@@ -150,12 +214,12 @@ export async function loadGuruDashboard(targetTab = "BERANDA") {
         : recent
             .map(
               n => `
-          <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-100 flex justify-between items-center">
-            <div>
-              <p class="font-bold text-slate-800 text-xs">${n.Nama} (Kls ${n.Kelas})</p>
-              <p class="text-[11px] text-slate-500">${n.Judul_Ujian}</p>
+          <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-100 flex justify-between items-center gap-2">
+            <div class="min-w-0">
+              <p class="font-bold text-slate-800 text-xs truncate">${n.Nama} (Kls ${n.Kelas})</p>
+              <p class="text-[11px] text-slate-500 truncate">${n.Judul_Ujian}</p>
             </div>
-            <span class="font-extrabold text-sm ${String(n.Status_Koreksi).includes("Menunggu") ? "text-amber-600" : "text-emerald-700"}">${n.Skor_Akhir}</span>
+            <span class="font-extrabold text-sm shrink-0 ${String(n.Status_Koreksi).includes("Menunggu") ? "text-amber-600" : "text-emerald-700"}">${n.Skor_Akhir}</span>
           </div>`
             )
             .join("");
@@ -352,25 +416,29 @@ export function removeDraftSoal(idx) {
 
 function renderDraftSoal() {
   const box = document.getElementById("draftSoalContainer");
-  document.getElementById("saveSoalBar").classList.toggle("hidden", draftSoal.length === 0);
+  const saveBar = document.getElementById("saveSoalBar");
+  const countLbl = document.getElementById("draftSoalCountLabel");
+
+  saveBar.classList.toggle("hidden", draftSoal.length === 0);
+  if (countLbl) countLbl.innerText = `Draft: ${draftSoal.length} Soal siap disimpan`;
 
   box.innerHTML = draftSoal
     .map(
       (s, idx) => `
-    <div class="p-4 rounded-xl border border-emerald-100 bg-emerald-50/20 space-y-3">
+    <div class="p-4 rounded-xl border border-slate-200 bg-slate-50/40 space-y-3">
       <div class="flex flex-wrap justify-between items-center gap-2">
         <div class="flex items-center gap-2">
           <span class="font-bold text-slate-900">Soal #${idx + 1}</span>
-          <select onchange="ubahTipeDraft(${idx}, this.value)" class="px-2 py-1 rounded-lg border text-xs font-semibold bg-white">
+          <select onchange="ubahTipeDraft(${idx}, this.value)" class="px-2.5 py-1 rounded-lg border text-xs font-semibold bg-white">
             <option value="PG" ${s.tipe === "PG" ? "selected" : ""}>PG (Pilihan Ganda)</option>
             <option value="ISIAN" ${s.tipe === "ISIAN" ? "selected" : ""}>ISIAN / Esai</option>
             <option value="MENJODOHKAN" ${s.tipe === "MENJODOHKAN" ? "selected" : ""}>MENJODOHKAN</option>
             <option value="LISTENING" ${s.tipe === "LISTENING" ? "selected" : ""}>LISTENING (Audio MP3)</option>
           </select>
         </div>
-        <button onclick="removeDraftSoal(${idx})" class="text-xs text-rose-600 font-semibold">Hapus</button>
+        <button onclick="removeDraftSoal(${idx})" class="text-xs text-rose-600 font-semibold hover:underline">Hapus</button>
       </div>
-      <div class="bg-amber-50/50 border border-amber-200/80 rounded-xl p-2.5 space-y-1.5">
+      <div class="bg-amber-50/60 border border-amber-200/80 rounded-xl p-2.5 space-y-1.5">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <label class="text-[11px] font-bold text-amber-900">📖 Teks Bacaan / Wacana Bersama (Opsional)</label>
           ${s.bacaan ? `<button onclick="terapkanBacaan(${idx})" class="text-[11px] font-semibold px-2 py-0.5 rounded bg-amber-200 hover:bg-amber-300 text-amber-950">📋 Terapkan ke Soal Berikutnya</button>` : ""}
@@ -670,16 +738,16 @@ function renderGuruBankSoal() {
     .map(mapel => {
       const items = grouped[mapel].sort((a, b) => Number(a.Kelas) - Number(b.Kelas));
       return `
-        <div class="bg-white border border-emerald-200 rounded-2xl overflow-hidden shadow-xs flex flex-col">
-          <div class="bg-emerald-900 text-white px-4 py-3 flex items-center justify-between gap-2">
-            <h4 class="font-bold text-sm sm:text-base flex items-center gap-2"><span>📚</span><span>${mapel}</span></h4>
-            <span class="text-xs px-2.5 py-0.5 rounded-full bg-amber-400/20 text-amber-200 font-semibold shrink-0">${items.length} Paket</span>
+        <div class="card-clean overflow-hidden flex flex-col">
+          <div class="bg-slate-900 text-white px-4 py-3 flex items-center justify-between gap-2">
+            <h4 class="font-bold text-sm flex items-center gap-2"><span>📚</span><span>${mapel}</span></h4>
+            <span class="text-xs px-2.5 py-0.5 rounded-full bg-white/15 text-emerald-200 font-semibold shrink-0">${items.length} Paket</span>
           </div>
           <div class="p-3.5 space-y-3 flex-1 bg-slate-50/40">
             ${items
               .map(
                 u => `
-              <div class="p-3.5 rounded-xl bg-white border border-emerald-100 space-y-2.5 shadow-2xs">
+              <div class="p-3.5 rounded-xl bg-white border border-slate-200/80 space-y-2.5">
                 <div class="flex flex-wrap items-center gap-1.5">
                   <span class="text-[11px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-800">Kelas ${u.Kelas}</span>
                   <span class="text-[11px] font-bold px-2 py-0.5 rounded ${u.Jenis === "LATIHAN" ? "bg-amber-100 text-amber-800" : "bg-slate-100 text-slate-700"}">${u.Jenis || "UJIAN"}</span>
@@ -772,6 +840,11 @@ export function hapusUjian(idUjian) {
   });
 }
 
+export function openGuruMateriModal() {
+  updateDropdownMapel("matKelas", "matMapel");
+  document.getElementById("guruMateriModal").classList.remove("hidden");
+}
+
 export async function simpanMateriBaru() {
   const user = getCurrentUser();
   const kelas = document.getElementById("matKelas").value;
@@ -806,6 +879,7 @@ export async function simpanMateriBaru() {
     document.getElementById("matJudul").value = "";
     document.getElementById("matIsi").value = "";
     document.getElementById("matLink").value = "";
+    document.getElementById("guruMateriModal").classList.add("hidden");
     hideLoading();
     showToast("Materi berhasil disimpan.");
     await loadGuruDashboard("MATERI");
@@ -815,16 +889,35 @@ export async function simpanMateriBaru() {
   }
 }
 
-function renderGuruMateri() {
+export function renderGuruMateri() {
+  if (!guruData) return;
+  const kelasFilter = (document.getElementById("filterMatKelas")?.value || "").trim();
+  const search = (document.getElementById("filterMatSearch")?.value || "").trim().toLowerCase();
+
+  const filtered = guruData.materiList.filter(m => {
+    const matchKelas = !kelasFilter || String(m.Kelas) === kelasFilter;
+    const matchSearch =
+      !search ||
+      m.Judul.toLowerCase().includes(search) ||
+      m.Mapel.toLowerCase().includes(search);
+    return matchKelas && matchSearch;
+  });
+
   document.getElementById("guruMateriList").innerHTML =
-    guruData.materiList.length === 0
-      ? `<p class="text-slate-400">Belum ada materi tersimpan.</p>`
-      : guruData.materiList
+    filtered.length === 0
+      ? `<p class="text-slate-400 text-center py-4">Tidak ada materi yang sesuai filter.</p>`
+      : filtered
           .map(
             m => `
-        <div class="p-3 rounded-xl border border-emerald-100 flex justify-between items-center">
-          <div><b>Kelas ${m.Kelas} • ${m.Mapel}</b> — Bab ${m.Urutan_Bab}: ${m.Judul}</div>
-          <button onclick="hapusMateri('${m.ID_Materi}')" class="text-xs text-rose-600 font-semibold">Hapus</button>
+        <div class="p-3.5 rounded-xl border border-slate-200/90 bg-slate-50/40 flex flex-wrap justify-between items-center gap-2">
+          <div>
+            <div class="flex items-center gap-1.5 mb-0.5">
+              <span class="text-[11px] font-bold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">Kelas ${m.Kelas}</span>
+              <span class="text-[11px] font-semibold text-slate-500">${m.Mapel} • Bab ${m.Urutan_Bab} (${m.Tipe_Konten})</span>
+            </div>
+            <p class="font-bold text-slate-900 text-sm">${m.Judul}</p>
+          </div>
+          <button onclick="hapusMateri('${m.ID_Materi}')" class="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 text-xs font-semibold hover:bg-rose-100">Hapus</button>
         </div>`
           )
           .join("");
@@ -960,7 +1053,7 @@ function renderGuruChart(canvasId, instanceVarName) {
         {
           label: "Rata-rata Nilai",
           data: avgs.length ? avgs : [0],
-          backgroundColor: "#059669",
+          backgroundColor: "#047857",
           borderRadius: 8
         }
       ]
@@ -1002,7 +1095,9 @@ Object.assign(window, {
   toggleUjian,
   salinUjian,
   hapusUjian,
+  openGuruMateriModal,
   simpanMateriBaru,
+  renderGuruMateri,
   hapusMateri,
   setujuiUlang,
   bukaKoreksiModal,
