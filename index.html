@@ -695,7 +695,11 @@
               <option value="4">Kelas 4</option><option value="5">Kelas 5</option><option value="6">Kelas 6</option>
             </select>
           </div>
-          <div id="guruLiveGrid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3.5"></div>
+          
+          <div class="card-clean p-3 sm:p-4">
+            <canvas id="guruLiveCanvas" class="w-full h-[420px] rounded-xl cursor-pointer block"></canvas>
+          </div>
+          <div id="guruLiveRoster" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5"></div>
         </div>
 
         <!-- BUAT SOAL GURU -->
