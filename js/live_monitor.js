@@ -1106,5 +1106,6 @@ Object.assign(window, {
   startAdminLiveMonitor,
   stopAdminLiveMonitor,
   startPublicMonitor,
-  tesPingJaringanIT
+  tesPingJaringanIT,
+  toggleLiveAudioAlert
 });
