@@ -26,7 +26,7 @@ const ADMIN_TAB_TITLES = {
 
 export function switchAdminTab(tab) {
   activeAdminTab = tab;
-  ["BERANDA", "SISWA", "GURU", "MAPEL", "MAINT";"LIVE"].forEach(t => {
+  ["BERANDA", "SISWA", "GURU", "MAPEL", "MAINT","LIVE"].forEach(t => {
     const cap = t.charAt(0) + t.slice(1).toLowerCase();
     const panel = document.getElementById("adminPanel" + cap);
     if (panel) panel.classList.toggle("hidden", t !== tab);
