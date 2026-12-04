@@ -23,12 +23,88 @@ let raguMap = {};
 let isCbtActive = false;
 let cbtTimerInterval = null;
 let cbtSecondsLeft = 0;
+let isNetworkOffline = !navigator.onLine;
 
 let heartbeatInterval = null;
 let unsubLiveSession = null;
 let pindahTabCount = 0;
 let lastCheatTimestamp = 0;
 let lastPerintahId = "";
+
+const ACTIVE_CBT_KEY = "lms_mi_active_cbt";
+
+function getDraftStorageKey(nisn, idUjian) {
+  return `lms_mi_cbt_draft_${nisn}_${idUjian}`;
+}
+
+function saveLocalCbtState() {
+  const user = getCurrentUser();
+  if (!user || !activeUjian || !isCbtActive) return;
+
+  const draft = {
+    idUjian: String(activeUjian.id_ujian),
+    currentIdx,
+    jawabanMap,
+    raguMap,
+    pindahTabCount,
+    cbtSecondsLeft,
+    soalOrder: activeSoalList.map(s => ({
+      origIdx: s._origIdx,
+      shuffledOpsi: s._shuffledOpsi || null
+    })),
+    updatedAt: Date.now()
+  };
+
+  try {
+    localStorage.setItem(getDraftStorageKey(user.nisn, activeUjian.id_ujian), JSON.stringify(draft));
+    localStorage.setItem(
+      ACTIVE_CBT_KEY,
+      JSON.stringify({ nisn: String(user.nisn), idUjian: String(activeUjian.id_ujian) })
+    );
+  } catch (_) {}
+
+  updateStatusSimpanUI();
+}
+
+function clearLocalCbtState(nisn, idUjian) {
+  try {
+    localStorage.removeItem(ACTIVE_CBT_KEY);
+    if (nisn && idUjian) {
+      localStorage.removeItem(getDraftStorageKey(nisn, idUjian));
+    }
+  } catch (_) {}
+}
+
+function updateStatusSimpanUI() {
+  const statusEl = document.getElementById("cbtStatusSimpan");
+  if (!statusEl) return;
+  if (isNetworkOffline || !navigator.onLine) {
+    statusEl.innerText = "⚠️ Offline — Tersimpan di perangkat";
+    statusEl.className = "text-xs font-semibold text-amber-600";
+  } else {
+    statusEl.innerText = "✓ Tersimpan otomatis";
+    statusEl.className = "text-xs text-emerald-600 font-medium";
+  }
+}
+
+function handleNetworkOnline() {
+  isNetworkOffline = false;
+  updateStatusSimpanUI();
+  updateTimerBadgeUI();
+  if (isCbtActive) {
+    showToast("Jaringan kembali tersambung. Timer & sinkronisasi dilanjutkan.");
+    syncLiveTelemetry("MENGERJAKAN");
+  }
+}
+
+function handleNetworkOffline() {
+  isNetworkOffline = true;
+  saveLocalCbtState();
+  updateTimerBadgeUI();
+  if (isCbtActive) {
+    showToast("Koneksi terputus! Timer dijeda sementara dan jawaban tetap aman di perangkat.", "warn");
+  }
+}
 
 function shuffleArray(arr) {
   const copy = [...arr];
@@ -64,7 +140,6 @@ async function initLiveSession() {
   const docId = getLiveDocId();
   if (!user || !docId) return;
 
-  pindahTabCount = 0;
   lastPerintahId = "";
 
   try {
@@ -82,7 +157,7 @@ async function initLiveSession() {
         terjawab: countTerjawab(),
         total_soal: activeSoalList.length,
         ragu_count: countRagu(),
-        pindah_tab_count: 0,
+        pindah_tab_count: pindahTabCount,
         status: "MENGERJAKAN",
         perintah: "",
         pesan_perintah: "",
@@ -99,10 +174,13 @@ async function initLiveSession() {
 
     if (data.perintah === "TEGUR" && data.perintah_id && data.perintah_id !== lastPerintahId) {
       lastPerintahId = data.perintah_id;
-      showToast(
-        `📢 Pesan dari Guru: ${data.pesan_perintah || "Harap fokus mengerjakan ujian dan tidak membuka tab lain!"}`,
-        "warn"
-      );
+      const msg = data.pesan_perintah || "Harap fokus mengerjakan ujian dan tidak membuka tab lain!";
+      showToast(`📢 Pesan Pengawas: ${msg}`, "warn");
+      const warnBanner = document.getElementById("cbtWarningBanner");
+      if (warnBanner) {
+        warnBanner.classList.remove("hidden");
+        warnBanner.innerHTML = `<span>📢 <b>Pesan Pengawas:</b> ${msg}</span>`;
+      }
     }
 
     if (data.perintah === "PAKSA_SELESAI" && data.perintah_id !== lastPerintahId) {
@@ -114,11 +192,14 @@ async function initLiveSession() {
 
   if (heartbeatInterval) clearInterval(heartbeatInterval);
   heartbeatInterval = setInterval(() => {
-    syncLiveTelemetry("MENGERJAKAN");
+    if (!isNetworkOffline && navigator.onLine) {
+      syncLiveTelemetry("MENGERJAKAN");
+    }
   }, 30000);
 }
 
 async function syncLiveTelemetry(status = "MENGERJAKAN") {
+  if (isNetworkOffline || !navigator.onLine) return;
   const docId = getLiveDocId();
   if (!docId) return;
   try {
@@ -141,6 +222,7 @@ function handleAntiCheatTrigger() {
   lastCheatTimestamp = now;
 
   pindahTabCount += 1;
+  saveLocalCbtState();
   showToast(
     `⚠️ Peringatan (${pindahTabCount}x): Anda terdeteksi keluar dari layar ujian! Aktivitas ini tercatat di layar Guru.`,
     "error"
@@ -156,9 +238,11 @@ function onWindowBlur() {
   handleAntiCheatTrigger();
 }
 
-function attachAntiCheat() {
+function attachCbtListeners() {
   document.addEventListener("visibilitychange", onVisibilityChange);
   window.addEventListener("blur", onWindowBlur);
+  window.addEventListener("online", handleNetworkOnline);
+  window.addEventListener("offline", handleNetworkOffline);
 }
 
 function cleanupCbtRuntime() {
@@ -177,11 +261,37 @@ function cleanupCbtRuntime() {
   }
   document.removeEventListener("visibilitychange", onVisibilityChange);
   window.removeEventListener("blur", onWindowBlur);
+  window.removeEventListener("online", handleNetworkOnline);
+  window.removeEventListener("offline", handleNetworkOffline);
 }
 
-export async function mulaiUjian(idUjian, butuhToken) {
+export async function resumeActiveCBT() {
+  const user = getCurrentUser();
+  if (!user) return false;
+  try {
+    const raw = localStorage.getItem(ACTIVE_CBT_KEY);
+    if (!raw) return false;
+    const saved = JSON.parse(raw);
+    if (!saved || String(saved.nisn) !== String(user.nisn) || !saved.idUjian) return false;
+    await mulaiUjian(saved.idUjian, false, true);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function mulaiUjian(idUjian, butuhToken, isResume = false) {
+  const user = getCurrentUser();
+  if (!user) return;
+
+  let savedDraft = null;
+  try {
+    const rawDraft = localStorage.getItem(getDraftStorageKey(user.nisn, idUjian));
+    if (rawDraft) savedDraft = JSON.parse(rawDraft);
+  } catch (_) {}
+
   let tokenInput = "";
-  if (butuhToken) {
+  if (butuhToken && !isResume && !savedDraft) {
     const t = await askPrompt({
       title: "Token Ujian Diperlukan",
       label: "Masukkan Token Ujian dari Guru:",
@@ -191,54 +301,63 @@ export async function mulaiUjian(idUjian, butuhToken) {
     tokenInput = t.trim();
   }
 
-  showLoading("Mempersiapkan lembar ujian...");
+  showLoading(isResume ? "Melanjutkan sesi ujian Anda..." : "Mempersiapkan lembar ujian...");
   try {
     const ujianDoc = await fsGetDoc("bank_soal", idUjian);
     hideLoading();
-    if (!ujianDoc) return showToast("Data ujian tidak ditemukan.", "error");
+    if (!ujianDoc) {
+      clearLocalCbtState(user.nisn, idUjian);
+      return showToast("Data ujian tidak ditemukan.", "error");
+    }
 
     const realToken = String(ujianDoc.token || "").trim();
-    if (realToken && realToken !== tokenInput) {
+    if (realToken && !isResume && !savedDraft && realToken !== tokenInput) {
       return showToast("Token ujian salah!", "error");
     }
 
     const rawSoal = Array.isArray(ujianDoc.soal_list) ? ujianDoc.soal_list : [];
     if (rawSoal.length === 0) return showToast("Paket soal ini belum memiliki butir soal.", "error");
 
-    let prepared = rawSoal.map((s, idx) => {
-      const item = { ...s, _origIdx: idx };
-      if (
-        ujianDoc.acak_opsi &&
-        (s.tipe === "PG" || s.tipe === "LISTENING") &&
-        Array.isArray(s.opsi) &&
-        s.opsi.length === 4
-      ) {
-        const letters = ["A", "B", "C", "D"];
-        const mapped = s.opsi.map((text, oIdx) => ({
-          origKey: letters[oIdx],
-          text
-        }));
-        const shuffledOpsi = shuffleArray(mapped).map((entry, newIdx) => ({
-          displayKey: letters[newIdx],
-          origKey: entry.origKey,
-          text: entry.text
-        }));
-        item._shuffledOpsi = shuffledOpsi;
+    let prepared = [];
+    if (savedDraft && Array.isArray(savedDraft.soalOrder) && savedDraft.soalOrder.length === rawSoal.length) {
+      prepared = savedDraft.soalOrder.map(ord => {
+        const s = rawSoal[ord.origIdx] || rawSoal[0];
+        const item = { ...s, _origIdx: ord.origIdx };
+        if (ord.shuffledOpsi) item._shuffledOpsi = ord.shuffledOpsi;
+        return item;
+      });
+    } else {
+      prepared = rawSoal.map((s, idx) => {
+        const item = { ...s, _origIdx: idx };
+        if (
+          ujianDoc.acak_opsi &&
+          (s.tipe === "PG" || s.tipe === "LISTENING") &&
+          Array.isArray(s.opsi) &&
+          s.opsi.length === 4
+        ) {
+          const letters = ["A", "B", "C", "D"];
+          const mapped = s.opsi.map((text, oIdx) => ({ origKey: letters[oIdx], text }));
+          item._shuffledOpsi = shuffleArray(mapped).map((entry, newIdx) => ({
+            displayKey: letters[newIdx],
+            origKey: entry.origKey,
+            text: entry.text
+          }));
+        }
+        return item;
+      });
+      if (ujianDoc.acak_soal) {
+        prepared = shuffleArray(prepared);
       }
-      return item;
-    });
-
-    if (ujianDoc.acak_soal) {
-      prepared = shuffleArray(prepared);
     }
 
     activeUjian = { ...ujianDoc, id_ujian: ujianDoc.id_ujian || idUjian };
     activeSoalList = prepared;
-    currentIdx = 0;
-    jawabanMap = {};
-    raguMap = {};
+    currentIdx = savedDraft ? Math.min(savedDraft.currentIdx || 0, prepared.length - 1) : 0;
+    jawabanMap = savedDraft && savedDraft.jawabanMap ? savedDraft.jawabanMap : {};
+    raguMap = savedDraft && savedDraft.raguMap ? savedDraft.raguMap : {};
+    pindahTabCount = savedDraft ? Number(savedDraft.pindahTabCount || 0) : 0;
+    isNetworkOffline = !navigator.onLine;
 
-    const user = getCurrentUser();
     document.getElementById("cbtJudul").innerText = activeUjian.judul_ujian;
     document.getElementById("cbtMapel").innerText = activeUjian.mapel;
     document.getElementById("cbtPesertaFoto").innerHTML = renderAvatarHTML(user.foto, user.nama);
@@ -251,52 +370,78 @@ export async function mulaiUjian(idUjian, butuhToken) {
 
     showView("viewCBT");
     isCbtActive = true;
-    attachAntiCheat();
-    startCbtTimer(Number(activeUjian.durasi || 0));
+    attachCbtListeners();
+
+    const durasiMenit = Number(activeUjian.durasi || 0);
+    const resumeSeconds = savedDraft && typeof savedDraft.cbtSecondsLeft === "number" ? savedDraft.cbtSecondsLeft : null;
+    startCbtTimer(durasiMenit, resumeSeconds);
+
+    saveLocalCbtState();
     renderCBTSoal();
     renderPetaSoal();
     initLiveSession();
+
+    if (savedDraft) {
+      showToast("Melanjutkan pengerjaan soal dari posisi terakhir.");
+    }
   } catch (err) {
     hideLoading();
     showToast("Gagal memulai ujian: " + err.message, "error");
   }
 }
 
-function startCbtTimer(durasiMenit) {
+function updateTimerBadgeUI() {
+  const badge = document.getElementById("cbtTimerBadge");
+  const timerText = document.getElementById("cbtTimerText");
+  const warnBanner = document.getElementById("cbtWarningBanner");
+  if (!badge || !timerText || badge.classList.contains("hidden")) return;
+
+  const m = Math.floor(cbtSecondsLeft / 60);
+  const s = cbtSecondsLeft % 60;
+  const timeFmt = `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+
+  if (isNetworkOffline || !navigator.onLine) {
+    timerText.innerText = `${timeFmt} (Jeda)`;
+    badge.className =
+      "px-3.5 py-1.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-800 text-sm font-extrabold flex items-center gap-1.5";
+    return;
+  }
+
+  timerText.innerText = timeFmt;
+  if (cbtSecondsLeft <= 300) {
+    badge.className =
+      "px-3.5 py-1.5 rounded-xl bg-rose-50 border border-rose-300 text-rose-700 text-sm font-extrabold flex items-center gap-1.5 animate-pulse";
+    if (warnBanner) warnBanner.classList.remove("hidden");
+  } else {
+    badge.className =
+      "px-3.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm font-extrabold flex items-center gap-1.5";
+  }
+}
+
+function startCbtTimer(durasiMenit, resumeSeconds = null) {
   if (cbtTimerInterval) clearInterval(cbtTimerInterval);
   const badge = document.getElementById("cbtTimerBadge");
   const noTimerBadge = document.getElementById("cbtNoTimerBadge");
-  const timerText = document.getElementById("cbtTimerText");
-  const warnBanner = document.getElementById("cbtWarningBanner");
 
   if (!durasiMenit || durasiMenit <= 0) {
     badge.classList.add("hidden");
     noTimerBadge.classList.remove("hidden");
+    cbtSecondsLeft = 0;
     return;
   }
 
   noTimerBadge.classList.add("hidden");
   badge.classList.remove("hidden");
-  cbtSecondsLeft = durasiMenit * 60;
+  cbtSecondsLeft = resumeSeconds !== null && resumeSeconds > 0 ? resumeSeconds : durasiMenit * 60;
 
-  const updateUI = () => {
-    const m = Math.floor(cbtSecondsLeft / 60);
-    const s = cbtSecondsLeft % 60;
-    timerText.innerText = `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-
-    if (cbtSecondsLeft <= 300) {
-      badge.className =
-        "px-3.5 py-1.5 rounded-xl bg-rose-50 border border-rose-300 text-rose-700 text-sm font-extrabold flex items-center gap-1.5 animate-pulse";
-      warnBanner.classList.remove("hidden");
-    } else {
-      badge.className =
-        "px-3.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm font-extrabold flex items-center gap-1.5";
-    }
-  };
-
-  updateUI();
+  updateTimerBadgeUI();
   cbtTimerInterval = setInterval(() => {
+    if (!isCbtActive || isNetworkOffline || !navigator.onLine) {
+      updateTimerBadgeUI();
+      return;
+    }
     cbtSecondsLeft -= 1;
+    saveLocalCbtState();
     if (cbtSecondsLeft <= 0) {
       clearInterval(cbtTimerInterval);
       cbtTimerInterval = null;
@@ -304,7 +449,7 @@ function startCbtTimer(durasiMenit) {
       submitUjian(true);
       return;
     }
-    updateUI();
+    updateTimerBadgeUI();
   }, 1000);
 }
 
@@ -420,6 +565,7 @@ function renderPetaSoal() {
 
 export function jawabPG(origIdx, origKey) {
   jawabanMap[origIdx] = origKey;
+  saveLocalCbtState();
   renderCBTSoal();
   renderPetaSoal();
   syncLiveTelemetry("MENGERJAKAN");
@@ -427,6 +573,7 @@ export function jawabPG(origIdx, origKey) {
 
 export function jawabIsian(origIdx, val) {
   jawabanMap[origIdx] = val;
+  saveLocalCbtState();
   renderPetaSoal();
 }
 
@@ -435,6 +582,7 @@ export function jawabJodoh(origIdx, pIdx, val) {
     jawabanMap[origIdx] = {};
   }
   jawabanMap[origIdx][pIdx] = val;
+  saveLocalCbtState();
   renderPetaSoal();
   syncLiveTelemetry("MENGERJAKAN");
 }
@@ -443,12 +591,14 @@ export function toggleRagu() {
   const s = activeSoalList[currentIdx];
   if (!s) return;
   raguMap[s._origIdx] = !raguMap[s._origIdx];
+  saveLocalCbtState();
   renderPetaSoal();
   syncLiveTelemetry("MENGERJAKAN");
 }
 
 export function lompatSoal(idx) {
   currentIdx = idx;
+  saveLocalCbtState();
   renderCBTSoal();
   renderPetaSoal();
   syncLiveTelemetry("MENGERJAKAN");
@@ -461,6 +611,7 @@ export function pindahSoal(delta) {
   const next = currentIdx + delta;
   if (next >= 0 && next < activeSoalList.length) {
     currentIdx = next;
+    saveLocalCbtState();
     renderCBTSoal();
     renderPetaSoal();
     syncLiveTelemetry("MENGERJAKAN");
@@ -468,7 +619,11 @@ export function pindahSoal(delta) {
 }
 
 export function confirmKeluarCBT() {
-  askConfirm("Yakin keluar dari ujian? Progres jawaban saat ini belum dikirim.", async () => {
+  askConfirm("Keluar sementara dari ruang soal? Jawaban & sisa waktu Anda tersimpan di perangkat.", async () => {
+    saveLocalCbtState();
+    try {
+      localStorage.removeItem(ACTIVE_CBT_KEY);
+    } catch (_) {}
     await syncLiveTelemetry("OFFLINE");
     cleanupCbtRuntime();
     loadSiswaDashboard("UJIAN");
@@ -476,6 +631,9 @@ export function confirmKeluarCBT() {
 }
 
 export function konfirmasiSelesaiUjian() {
+  if (isNetworkOffline || !navigator.onLine) {
+    return showToast("Tidak dapat mengirim jawaban saat offline. Jawaban tersimpan aman di perangkat—tunggu jaringan kembali.", "error");
+  }
   const terjawab = countTerjawab();
   const total = activeSoalList.length;
   const pesan =
@@ -568,6 +726,8 @@ async function submitUjian(isAuto = false) {
       ),
       syncLiveTelemetry("SELESAI")
     ]);
+
+    clearLocalCbtState(user.nisn, activeUjian.id_ujian);
 
     callGAS("syncNilaiSheet", {
       idRekap,
@@ -675,6 +835,7 @@ export function tutupHasilCBT() {
 
 Object.assign(window, {
   mulaiUjian,
+  resumeActiveCBT,
   lihatHasilUjian,
   jawabPG,
   jawabIsian,
