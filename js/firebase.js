@@ -59,3 +59,33 @@ export async function fsBatchSet(items) {
     await batch.commit();
   }
 }
+
+export function fsListenDoc(colName, docId, onData, onError) {
+  const ref = doc(db, colName, String(docId));
+  return onSnapshot(
+    ref,
+    snap => {
+      onData(snap.exists() ? { id: snap.id, ...snap.data() } : null);
+    },
+    err => {
+      if (onError) onError(err);
+    }
+  );
+}
+
+export function fsListenQuery(colName, filters = [], onData, onError) {
+  let q = collection(db, colName);
+  if (filters.length > 0) {
+    q = query(q, ...filters.map(([f, op, v]) => where(f, op, v)));
+  }
+  return onSnapshot(
+    q,
+    snap => {
+      const rows = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      onData(rows);
+    },
+    err => {
+      if (onError) onError(err);
+    }
+  );
+}
