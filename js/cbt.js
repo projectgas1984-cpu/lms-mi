@@ -147,6 +147,8 @@ async function initLiveSession() {
       "sesi_ujian_live",
       docId,
       {
+        teguran_count: 0,
+        pindah_tab_ack: 0,
         nisn: String(user.nisn),
         nama: user.nama,
         kelas: String(user.kelas),
