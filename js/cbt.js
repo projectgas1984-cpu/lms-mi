@@ -1,4 +1,4 @@
-import { fsGetDoc, fsSetDoc, fsQuery } from "./firebase.js";
+import { fsGetDoc, fsSetDoc, fsUpdateDoc, fsListenDoc } from "./firebase.js";
 import { callGAS } from "./api.js";
 import {
   showLoading,
@@ -7,693 +7,682 @@ import {
   askConfirm,
   askPrompt,
   showView,
-  formatTextRTL,
   fixDriveUrl,
-  zoomImage,
+  formatTextRTL,
   renderAvatarHTML
 } from "./ui.js";
 import { getCurrentUser } from "./auth.js";
+import { loadSiswaDashboard } from "./siswa.js";
 
-let cbtInfo = null;
-let cbtSoalList = [];
-let cbtIndex = 0;
-let cbtJawaban = {};
-let cbtRagu = {};
-let cbtPlayCount = {};
+let activeUjian = null;
+let activeSoalList = [];
+let currentIdx = 0;
+let jawabanMap = {};
+let raguMap = {};
+
+let isCbtActive = false;
 let cbtTimerInterval = null;
-let cbtTimeLeft = 0;
-let cbtWarned5Min = false;
+let cbtSecondsLeft = 0;
 
-export function stopCBTTimer() {
+let heartbeatInterval = null;
+let unsubLiveSession = null;
+let pindahTabCount = 0;
+let lastCheatTimestamp = 0;
+let lastPerintahId = "";
+
+function shuffleArray(arr) {
+  const copy = [...arr];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+function getLiveDocId() {
+  const user = getCurrentUser();
+  if (!user || !activeUjian) return null;
+  return `${user.nisn}_${activeUjian.id_ujian}`;
+}
+
+function countTerjawab() {
+  return activeSoalList.filter(s => {
+    const ans = jawabanMap[s._origIdx];
+    if (s.tipe === "MENJODOHKAN") {
+      return ans && typeof ans === "object" && Object.keys(ans).length > 0;
+    }
+    return ans !== undefined && String(ans).trim() !== "";
+  }).length;
+}
+
+function countRagu() {
+  return Object.values(raguMap).filter(Boolean).length;
+}
+
+async function initLiveSession() {
+  const user = getCurrentUser();
+  const docId = getLiveDocId();
+  if (!user || !docId) return;
+
+  pindahTabCount = 0;
+  lastPerintahId = "";
+
+  try {
+    await fsSetDoc(
+      "sesi_ujian_live",
+      docId,
+      {
+        nisn: String(user.nisn),
+        nama: user.nama,
+        kelas: String(user.kelas),
+        id_ujian: String(activeUjian.id_ujian),
+        judul_ujian: activeUjian.judul_ujian || "",
+        mapel: activeUjian.mapel || "",
+        soal_aktif: currentIdx + 1,
+        terjawab: countTerjawab(),
+        total_soal: activeSoalList.length,
+        ragu_count: countRagu(),
+        pindah_tab_count: 0,
+        status: "MENGERJAKAN",
+        perintah: "",
+        pesan_perintah: "",
+        perintah_id: "",
+        last_heartbeat: new Date().toISOString()
+      },
+      false
+    );
+  } catch (_) {}
+
+  if (unsubLiveSession) unsubLiveSession();
+  unsubLiveSession = fsListenDoc("sesi_ujian_live", docId, data => {
+    if (!data || !isCbtActive) return;
+
+    if (data.perintah === "TEGUR" && data.perintah_id && data.perintah_id !== lastPerintahId) {
+      lastPerintahId = data.perintah_id;
+      showToast(
+        `📢 Pesan dari Guru: ${data.pesan_perintah || "Harap fokus mengerjakan ujian dan tidak membuka tab lain!"}`,
+        "warn"
+      );
+    }
+
+    if (data.perintah === "PAKSA_SELESAI" && data.perintah_id !== lastPerintahId) {
+      lastPerintahId = data.perintah_id;
+      showToast("⛔ Ujian dihentikan oleh Guru/Admin. Mengirim jawaban...", "warn");
+      submitUjian(true);
+    }
+  });
+
+  if (heartbeatInterval) clearInterval(heartbeatInterval);
+  heartbeatInterval = setInterval(() => {
+    syncLiveTelemetry("MENGERJAKAN");
+  }, 30000);
+}
+
+async function syncLiveTelemetry(status = "MENGERJAKAN") {
+  const docId = getLiveDocId();
+  if (!docId) return;
+  try {
+    await fsUpdateDoc("sesi_ujian_live", docId, {
+      soal_aktif: currentIdx + 1,
+      terjawab: countTerjawab(),
+      total_soal: activeSoalList.length,
+      ragu_count: countRagu(),
+      pindah_tab_count: pindahTabCount,
+      status,
+      last_heartbeat: new Date().toISOString()
+    });
+  } catch (_) {}
+}
+
+function handleAntiCheatTrigger() {
+  if (!isCbtActive) return;
+  const now = Date.now();
+  if (now - lastCheatTimestamp < 1500) return;
+  lastCheatTimestamp = now;
+
+  pindahTabCount += 1;
+  showToast(
+    `⚠️ Peringatan (${pindahTabCount}x): Anda terdeteksi keluar dari layar ujian! Aktivitas ini tercatat di layar Guru.`,
+    "error"
+  );
+  syncLiveTelemetry("MENGERJAKAN");
+}
+
+function onVisibilityChange() {
+  if (document.hidden) handleAntiCheatTrigger();
+}
+
+function onWindowBlur() {
+  handleAntiCheatTrigger();
+}
+
+function attachAntiCheat() {
+  document.addEventListener("visibilitychange", onVisibilityChange);
+  window.addEventListener("blur", onWindowBlur);
+}
+
+function cleanupCbtRuntime() {
+  isCbtActive = false;
   if (cbtTimerInterval) {
     clearInterval(cbtTimerInterval);
     cbtTimerInterval = null;
   }
+  if (heartbeatInterval) {
+    clearInterval(heartbeatInterval);
+    heartbeatInterval = null;
+  }
+  if (unsubLiveSession) {
+    unsubLiveSession();
+    unsubLiveSession = null;
+  }
+  document.removeEventListener("visibilitychange", onVisibilityChange);
+  window.removeEventListener("blur", onWindowBlur);
 }
 
-function playWarningBeep() {
+export async function mulaiUjian(idUjian, butuhToken) {
+  let tokenInput = "";
+  if (butuhToken) {
+    const t = await askPrompt({
+      title: "Token Ujian Diperlukan",
+      label: "Masukkan Token Ujian dari Guru:",
+      defaultValue: ""
+    });
+    if (t === null) return;
+    tokenInput = t.trim();
+  }
+
+  showLoading("Mempersiapkan lembar ujian...");
   try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(880, ctx.currentTime);
-    gain.gain.setValueAtTime(0.15, ctx.currentTime);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.35);
-  } catch (e) {}
+    const ujianDoc = await fsGetDoc("bank_soal", idUjian);
+    hideLoading();
+    if (!ujianDoc) return showToast("Data ujian tidak ditemukan.", "error");
+
+    const realToken = String(ujianDoc.token || "").trim();
+    if (realToken && realToken !== tokenInput) {
+      return showToast("Token ujian salah!", "error");
+    }
+
+    const rawSoal = Array.isArray(ujianDoc.soal_list) ? ujianDoc.soal_list : [];
+    if (rawSoal.length === 0) return showToast("Paket soal ini belum memiliki butir soal.", "error");
+
+    let prepared = rawSoal.map((s, idx) => {
+      const item = { ...s, _origIdx: idx };
+      if (
+        ujianDoc.acak_opsi &&
+        (s.tipe === "PG" || s.tipe === "LISTENING") &&
+        Array.isArray(s.opsi) &&
+        s.opsi.length === 4
+      ) {
+        const letters = ["A", "B", "C", "D"];
+        const mapped = s.opsi.map((text, oIdx) => ({
+          origKey: letters[oIdx],
+          text
+        }));
+        const shuffledOpsi = shuffleArray(mapped).map((entry, newIdx) => ({
+          displayKey: letters[newIdx],
+          origKey: entry.origKey,
+          text: entry.text
+        }));
+        item._shuffledOpsi = shuffledOpsi;
+      }
+      return item;
+    });
+
+    if (ujianDoc.acak_soal) {
+      prepared = shuffleArray(prepared);
+    }
+
+    activeUjian = { ...ujianDoc, id_ujian: ujianDoc.id_ujian || idUjian };
+    activeSoalList = prepared;
+    currentIdx = 0;
+    jawabanMap = {};
+    raguMap = {};
+
+    const user = getCurrentUser();
+    document.getElementById("cbtJudul").innerText = activeUjian.judul_ujian;
+    document.getElementById("cbtMapel").innerText = activeUjian.mapel;
+    document.getElementById("cbtPesertaFoto").innerHTML = renderAvatarHTML(user.foto, user.nama);
+    document.getElementById("cbtPesertaNama").innerText = user.nama;
+    document.getElementById("cbtPesertaMeta").innerText = `NISN: ${user.nisn} • Kelas ${user.kelas}`;
+
+    document.getElementById("cbtArena").classList.remove("hidden");
+    document.getElementById("cbtHasilBox").classList.add("hidden");
+    document.getElementById("cbtWarningBanner").classList.add("hidden");
+
+    showView("viewCBT");
+    isCbtActive = true;
+    attachAntiCheat();
+    startCbtTimer(Number(activeUjian.durasi || 0));
+    renderCBTSoal();
+    renderPetaSoal();
+    initLiveSession();
+  } catch (err) {
+    hideLoading();
+    showToast("Gagal memulai ujian: " + err.message, "error");
+  }
 }
 
-function formatTimer(sec) {
-  const s = Math.max(0, sec);
-  const hrs = Math.floor(s / 3600);
-  const mins = Math.floor((s % 3600) / 60);
-  const secs = s % 60;
-  const pad = n => String(n).padStart(2, "0");
-  return hrs > 0 ? `${pad(hrs)}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`;
-}
-
-function startCBTTimer() {
-  stopCBTTimer();
-  const user = getCurrentUser();
+function startCbtTimer(durasiMenit) {
+  if (cbtTimerInterval) clearInterval(cbtTimerInterval);
   const badge = document.getElementById("cbtTimerBadge");
   const noTimerBadge = document.getElementById("cbtNoTimerBadge");
+  const timerText = document.getElementById("cbtTimerText");
   const warnBanner = document.getElementById("cbtWarningBanner");
-  const textEl = document.getElementById("cbtTimerText");
-  warnBanner.classList.add("hidden");
 
-  if (!cbtInfo || !cbtInfo.Durasi || cbtInfo.Durasi <= 0) {
+  if (!durasiMenit || durasiMenit <= 0) {
     badge.classList.add("hidden");
     noTimerBadge.classList.remove("hidden");
     return;
   }
 
-  badge.classList.remove("hidden");
   noTimerBadge.classList.add("hidden");
-  const storageKey = "cbt_end_" + user.nisn + "_" + cbtInfo.ID_Ujian;
-  let endTime = Number(localStorage.getItem(storageKey));
-  if (!endTime || isNaN(endTime)) {
-    endTime = Date.now() + cbtInfo.Durasi * 60 * 1000;
-    localStorage.setItem(storageKey, String(endTime));
-  }
+  badge.classList.remove("hidden");
+  cbtSecondsLeft = durasiMenit * 60;
 
-  const tick = () => {
-    cbtTimeLeft = Math.ceil((endTime - Date.now()) / 1000);
-    textEl.innerText = formatTimer(cbtTimeLeft);
-    if (cbtTimeLeft <= 300 && cbtTimeLeft > 0) {
+  const updateUI = () => {
+    const m = Math.floor(cbtSecondsLeft / 60);
+    const s = cbtSecondsLeft % 60;
+    timerText.innerText = `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+
+    if (cbtSecondsLeft <= 300) {
       badge.className =
-        "px-3.5 py-1.5 rounded-xl bg-rose-100 border border-rose-300 text-rose-700 text-sm font-extrabold flex items-center gap-1.5 animate-pulse";
+        "px-3.5 py-1.5 rounded-xl bg-rose-50 border border-rose-300 text-rose-700 text-sm font-extrabold flex items-center gap-1.5 animate-pulse";
       warnBanner.classList.remove("hidden");
-      if (!cbtWarned5Min) {
-        cbtWarned5Min = true;
-        showToast("⚠️ Sisa waktu kurang dari 5 menit!", "warn");
-        playWarningBeep();
-      }
-    } else if (cbtTimeLeft > 300) {
+    } else {
       badge.className =
         "px-3.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm font-extrabold flex items-center gap-1.5";
     }
-    if (cbtTimeLeft <= 0) {
-      stopCBTTimer();
-      document.getElementById("confirmModal").classList.add("hidden");
-      showToast("⏱️ Waktu habis! Jawaban dikirim otomatis.", "warn");
-      kirimJawabanUjian(true);
-    }
   };
-  tick();
-  cbtTimerInterval = setInterval(tick, 1000);
+
+  updateUI();
+  cbtTimerInterval = setInterval(() => {
+    cbtSecondsLeft -= 1;
+    if (cbtSecondsLeft <= 0) {
+      clearInterval(cbtTimerInterval);
+      cbtTimerInterval = null;
+      showToast("Waktu ujian habis! Mengirim jawaban otomatis...", "warn");
+      submitUjian(true);
+      return;
+    }
+    updateUI();
+  }, 1000);
 }
 
-export async function mulaiUjian(idUjian, butuhToken) {
-  const user = getCurrentUser();
-  let tokenInput = "";
-  if (butuhToken) {
-    tokenInput = await askPrompt({
-      title: "Token Ujian",
-      label: "Masukkan Token Ujian dari Guru:",
-      placeholder: "Ketik token..."
-    });
-    if (tokenInput === null) return;
-  }
+function renderCBTSoal() {
+  const s = activeSoalList[currentIdx];
+  if (!s) return;
 
-  showLoading("Menyiapkan soal CBT...");
-  try {
-    const [ujianDoc, existingNilai] = await Promise.all([
-      fsGetDoc("bank_soal", idUjian),
-      fsGetDoc("nilai_ujian", `${user.nisn}_${idUjian}`)
-    ]);
-    hideLoading();
+  document.getElementById("cbtNomorLabel").innerText = `Soal No. ${currentIdx + 1} dari ${activeSoalList.length}`;
+  document.getElementById("cbtTipeBadge").innerText = s.tipe || "PG";
 
-    if (!ujianDoc || String(ujianDoc.status_ujian || "").toUpperCase() !== "AKTIF") {
-      return showToast("Ujian belum tersedia atau ditutup.", "error");
-    }
-
-    const jenis = String(ujianDoc.jenis || "UJIAN").toUpperCase();
-    if (existingNilai) {
-      const izin = String(existingNilai.izin_ulang || "").toUpperCase();
-      if (jenis !== "LATIHAN" && izin !== "DISETUJUI") {
-        return showToast("Anda sudah mengerjakan ujian ini. Minta izin Guru untuk mengulang.", "error");
-      }
-    }
-
-    const tokenRequired = String(ujianDoc.token || "").trim();
-    if (tokenRequired && String(tokenInput || "").trim().toUpperCase() !== tokenRequired.toUpperCase()) {
-      return showToast("Token ujian salah atau belum diisi.", "error");
-    }
-
-    cbtInfo = {
-      ID_Ujian: ujianDoc.id_ujian || idUjian,
-      Judul: ujianDoc.judul_ujian,
-      Mapel: ujianDoc.mapel,
-      Jenis: jenis,
-      Durasi: Number(ujianDoc.durasi || 0)
-    };
-
-    const rawSoal = ujianDoc.soal_list || [];
-    cbtIndex = 0;
-    cbtPlayCount = {};
-    cbtWarned5Min = false;
-
-    cbtSoalList = rawSoal.map((s, idx) => {
-      const base = {
-        index: idx,
-        tipe: String(s.tipe || "PG").toUpperCase(),
-        bacaan: s.bacaan || "",
-        teks: s.teks || "",
-        mediaUrl: s.mediaUrl || "",
-        opsi: s.opsi || [],
-        kunci: s.kunci || "",
-        bobot: Number(s.bobot || 10),
-        penjelasan: s.penjelasan || ""
-      };
-
-      if (base.tipe === "PG" || base.tipe === "LISTENING") {
-        const letters = ["A", "B", "C", "D"];
-        const mapped = (base.opsi || []).map((txt, i) => ({ key: letters[i], text: txt }));
-        for (let i = mapped.length - 1; i > 0; i--) {
-          const j = Math.floor(Math.random() * (i + 1));
-          [mapped[i], mapped[j]] = [mapped[j], mapped[i]];
-        }
-        return { ...base, shuffledOpsi: mapped };
-      } else if (base.tipe === "MENJODOHKAN") {
-        const kananList = (base.opsi || []).map(p => p.kanan);
-        for (let i = kananList.length - 1; i > 0; i--) {
-          const j = Math.floor(Math.random() * (i + 1));
-          [kananList[i], kananList[j]] = [kananList[j], kananList[i]];
-        }
-        return { ...base, shuffledKanan: kananList };
-      }
-      return base;
-    });
-
-    const saved = localStorage.getItem("cbt_" + user.nisn + "_" + idUjian);
-    cbtJawaban = saved ? JSON.parse(saved) : {};
-    cbtRagu = {};
-
-    document.getElementById("cbtJudul").innerText = cbtInfo.Judul;
-    document.getElementById("cbtMapel").innerText = cbtInfo.Mapel;
-    document.getElementById("cbtPesertaFoto").innerHTML = renderAvatarHTML(user.foto, user.nama);
-    document.getElementById("cbtPesertaNama").innerText = user.nama;
-    document.getElementById("cbtPesertaMeta").innerText = "NISN: " + user.nisn + " • Kelas " + user.kelas;
-    document.getElementById("cbtArena").classList.remove("hidden");
-    document.getElementById("cbtHasilBox").classList.add("hidden");
-    showView("viewCBT");
-    renderSoalCBT();
-    startCBTTimer();
-  } catch (err) {
-    hideLoading();
-    showToast("Gagal menyiapkan soal: " + err.message, "error");
-  }
-}
-
-function renderSoalCBT() {
-  const s = cbtSoalList[cbtIndex];
-  document.getElementById("cbtNomorLabel").innerText = "Soal No. " + (cbtIndex + 1);
-  document.getElementById("cbtTipeBadge").innerText = s.tipe;
-  const bBox = document.getElementById("cbtBacaanBox");
-  if (s.bacaan && s.bacaan.trim() !== "") {
-    bBox.innerHTML = `<p class="text-[11px] font-bold uppercase tracking-wide text-amber-800 mb-1.5">📖 Teks Bacaan / Wacana</p>${formatTextRTL(s.bacaan)}`;
-    bBox.classList.remove("hidden");
+  const bacaanBox = document.getElementById("cbtBacaanBox");
+  if (s.bacaan && s.bacaan.trim()) {
+    bacaanBox.innerHTML = `<p class="text-[11px] font-bold text-amber-800 uppercase mb-1">📖 Bacaan / Wacana</p>${formatTextRTL(s.bacaan)}`;
+    bacaanBox.classList.remove("hidden");
   } else {
-    bBox.innerHTML = "";
-    bBox.classList.add("hidden");
+    bacaanBox.classList.add("hidden");
   }
 
   document.getElementById("cbtTeksSoal").innerHTML = formatTextRTL(s.teks);
-  const mBox = document.getElementById("cbtMediaBox");
+
+  const mediaBox = document.getElementById("cbtMediaBox");
   if (s.mediaUrl) {
     if (s.tipe === "LISTENING") {
-      const played = cbtPlayCount[cbtIndex] || 0;
-      mBox.innerHTML = `<div class="p-3 bg-slate-50 border rounded-xl flex items-center justify-between gap-3"><audio id="cbtAudioPlayer" src="${s.mediaUrl}" onplay="catatPutarAudio(${cbtIndex})"></audio><button onclick="putarAudioCBT(${cbtIndex})" class="px-4 py-2 rounded-lg bg-emerald-700 text-white text-xs font-semibold">▶ Putar Audio</button><span class="text-xs text-slate-500">Diputar: <b id="playCountLbl">${played}</b> / 2 kali</span></div>`;
+      mediaBox.innerHTML = `<audio controls class="w-full"><source src="${fixDriveUrl(s.mediaUrl)}" />Browser tidak mendukung audio.</audio>`;
     } else {
-      const imgSrc = fixDriveUrl(s.mediaUrl);
-      mBox.innerHTML = `<img src="${imgSrc}" onclick="zoomImage('${imgSrc}')" class="max-h-64 rounded-xl border cursor-zoom-in" title="Klik untuk perbesar" />`;
+      const url = fixDriveUrl(s.mediaUrl);
+      mediaBox.innerHTML = `<img src="${url}" onclick="zoomImage('${url}')" class="max-h-60 rounded-xl border border-slate-200 cursor-zoom-in hover:opacity-95" title="Klik untuk memperbesar" />`;
     }
   } else {
-    mBox.innerHTML = "";
+    mediaBox.innerHTML = "";
   }
 
-  const oBox = document.getElementById("cbtOpsiBox");
-  const currentAns = cbtJawaban[cbtIndex];
+  const opsiBox = document.getElementById("cbtOpsiBox");
+  const savedAns = jawabanMap[s._origIdx];
+
   if (s.tipe === "PG" || s.tipe === "LISTENING") {
-    const displayLabels = ["A", "B", "C", "D"];
-    oBox.innerHTML = (s.shuffledOpsi || [])
-      .map((opt, i) => {
-        const selected = currentAns === opt.key;
-        return `<button onclick="pilihJawabanCBT('${opt.key}')" class="w-full text-left p-3.5 rounded-xl border flex items-start gap-3 transition ${selected ? "border-emerald-600 bg-emerald-50 ring-1 ring-emerald-600" : "border-slate-200 hover:bg-slate-50"}"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs font-bold shrink-0 ${selected ? "bg-emerald-700 text-white" : "bg-slate-100 text-slate-700"}">${displayLabels[i] || i + 1}</span><div class="flex-1 text-sm">${formatTextRTL(opt.text)}</div></button>`;
+    const letters = ["A", "B", "C", "D"];
+    const items = s._shuffledOpsi
+      ? s._shuffledOpsi
+      : (s.opsi || []).map((text, idx) => ({
+          displayKey: letters[idx],
+          origKey: letters[idx],
+          text
+        }));
+
+    opsiBox.innerHTML = items
+      .map(item => {
+        const isSelected = savedAns === item.origKey;
+        return `
+        <button onclick="jawabPG(${s._origIdx}, '${item.origKey}')" class="w-full text-left p-3.5 rounded-xl border transition flex items-start gap-3 ${
+          isSelected
+            ? "border-emerald-600 bg-emerald-50 text-emerald-950 font-semibold ring-2 ring-emerald-500/30"
+            : "border-slate-200 hover:bg-slate-50 text-slate-800"
+        }">
+          <span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs font-bold shrink-0 ${
+            isSelected ? "bg-emerald-700 text-white" : "bg-slate-100 text-slate-700"
+          }">${item.displayKey}</span>
+          <span class="text-sm sm:text-base pt-0.5">${formatTextRTL(item.text)}</span>
+        </button>`;
       })
       .join("");
   } else if (s.tipe === "ISIAN") {
-    oBox.innerHTML = `<textarea id="cbtIsianInput" oninput="ketikJawabanCBT(this.value)" rows="4" placeholder="Tulis jawaban kamu di sini..." class="w-full p-3 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600">${currentAns || ""}</textarea>`;
+    opsiBox.innerHTML = `
+      <textarea rows="4" oninput="jawabIsian(${s._origIdx}, this.value)" placeholder="Ketik jawaban Anda di sini..." class="w-full p-3.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600">${savedAns || ""}</textarea>`;
   } else if (s.tipe === "MENJODOHKAN") {
-    const ansObj = currentAns || {};
-    oBox.innerHTML = (s.opsi || [])
+    const pairs = Array.isArray(s.opsi) ? s.opsi : [];
+    const kananList = pairs.map(p => p.kanan);
+    const currentPairAns = savedAns && typeof savedAns === "object" ? savedAns : {};
+
+    opsiBox.innerHTML = pairs
       .map(
-        (pair, pIdx) => `
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center p-3 rounded-xl border border-slate-200">
-        <div class="text-sm font-semibold">${formatTextRTL(pair.kiri)}</div>
-        <select onchange="pilihJodohCBT(${pIdx}, this.value)" class="px-3 py-2 rounded-lg border text-sm bg-white">
+        (p, pIdx) => `
+      <div class="p-3 rounded-xl border border-slate-200 bg-slate-50/50 grid grid-cols-1 sm:grid-cols-2 gap-2 items-center">
+        <span class="text-sm font-medium text-slate-800">${formatTextRTL(p.kiri)}</span>
+        <select onchange="jawabJodoh(${s._origIdx}, ${pIdx}, this.value)" class="px-3 py-2 rounded-lg border border-slate-300 text-sm bg-white">
           <option value="">-- Pilih Pasangan --</option>
-          ${(s.shuffledKanan || []).map(k => `<option value="${k}" ${ansObj[pIdx] === k ? "selected" : ""}>${k}</option>`).join("")}
+          ${kananList
+            .map(k => `<option value="${k}" ${currentPairAns[pIdx] === k ? "selected" : ""}>${k}</option>`)
+            .join("")}
         </select>
       </div>`
       )
       .join("");
   }
 
-  document.getElementById("btnPrevSoal").disabled = cbtIndex === 0;
+  document.getElementById("btnPrevSoal").disabled = currentIdx === 0;
   document.getElementById("btnNextSoal").innerText =
-    cbtIndex === cbtSoalList.length - 1 ? "Cek Peta Soal" : "Selanjutnya →";
-  renderPetaSoal();
-}
-
-export function putarAudioCBT(idx) {
-  if ((cbtPlayCount[idx] || 0) >= 2) return showToast("Batas pemutaran audio (2 kali) sudah habis.", "warn");
-  document.getElementById("cbtAudioPlayer").play();
-}
-
-export function catatPutarAudio(idx) {
-  cbtPlayCount[idx] = (cbtPlayCount[idx] || 0) + 1;
-  const lbl = document.getElementById("playCountLbl");
-  if (lbl) lbl.innerText = cbtPlayCount[idx];
-}
-
-function autoSaveCBT() {
-  const user = getCurrentUser();
-  localStorage.setItem("cbt_" + user.nisn + "_" + cbtInfo.ID_Ujian, JSON.stringify(cbtJawaban));
-}
-
-export function pilihJawabanCBT(val) {
-  cbtJawaban[cbtIndex] = val;
-  autoSaveCBT();
-  renderSoalCBT();
-}
-
-export function ketikJawabanCBT(val) {
-  cbtJawaban[cbtIndex] = val;
-  autoSaveCBT();
-  renderPetaSoal();
-}
-
-export function pilihJodohCBT(pIdx, val) {
-  if (!cbtJawaban[cbtIndex]) cbtJawaban[cbtIndex] = {};
-  cbtJawaban[cbtIndex][pIdx] = val;
-  autoSaveCBT();
-  renderPetaSoal();
-}
-
-export function toggleRagu() {
-  cbtRagu[cbtIndex] = !cbtRagu[cbtIndex];
-  renderPetaSoal();
-}
-
-export function pindahSoal(delta) {
-  const next = cbtIndex + delta;
-  if (next >= 0 && next < cbtSoalList.length) {
-    cbtIndex = next;
-    renderSoalCBT();
-  }
-}
-
-export function lompatSoal(idx) {
-  cbtIndex = idx;
-  renderSoalCBT();
+    currentIdx === activeSoalList.length - 1 ? "Selesai →" : "Selanjutnya →";
 }
 
 function renderPetaSoal() {
-  document.getElementById("cbtPetaGrid").innerHTML = cbtSoalList
-    .map((_, i) => {
-      const isCurrent = i === cbtIndex;
-      const isRagu = cbtRagu[i];
+  const grid = document.getElementById("cbtPetaGrid");
+  grid.innerHTML = activeSoalList
+    .map((s, idx) => {
+      const ans = jawabanMap[s._origIdx];
       const hasAns =
-        cbtJawaban[i] !== undefined &&
-        String(cbtJawaban[i]).trim() !== "" &&
-        (typeof cbtJawaban[i] !== "object" || Object.keys(cbtJawaban[i]).length > 0);
-      const cls = isRagu
-        ? "bg-amber-400 text-slate-900"
-        : hasAns
-        ? "bg-emerald-600 text-white"
-        : "bg-slate-100 text-slate-700";
-      return `<button onclick="lompatSoal(${i})" class="h-9 rounded-lg text-xs font-bold ${cls} ${isCurrent ? "ring-2 ring-slate-900" : ""}">${i + 1}</button>`;
+        s.tipe === "MENJODOHKAN"
+          ? ans && typeof ans === "object" && Object.keys(ans).length > 0
+          : ans !== undefined && String(ans).trim() !== "";
+      const isRagu = Boolean(raguMap[s._origIdx]);
+      const isActive = idx === currentIdx;
+
+      let cls = "bg-slate-100 text-slate-700 hover:bg-slate-200";
+      if (isRagu) cls = "bg-amber-400 text-slate-950 font-bold";
+      else if (hasAns) cls = "bg-emerald-600 text-white font-bold";
+
+      return `<button onclick="lompatSoal(${idx})" class="h-9 rounded-lg text-xs transition ${cls} ${
+        isActive ? "ring-2 ring-slate-900 ring-offset-1" : ""
+      }">${idx + 1}</button>`;
     })
     .join("");
 }
 
-export function confirmKeluarCBT() {
-  if (!document.getElementById("cbtHasilBox").classList.contains("hidden")) {
-    tutupHasilCBT();
-    return;
+export function jawabPG(origIdx, origKey) {
+  jawabanMap[origIdx] = origKey;
+  renderCBTSoal();
+  renderPetaSoal();
+  syncLiveTelemetry("MENGERJAKAN");
+}
+
+export function jawabIsian(origIdx, val) {
+  jawabanMap[origIdx] = val;
+  renderPetaSoal();
+}
+
+export function jawabJodoh(origIdx, pIdx, val) {
+  if (!jawabanMap[origIdx] || typeof jawabanMap[origIdx] !== "object") {
+    jawabanMap[origIdx] = {};
   }
-  askConfirm("Keluar dari layar ujian? Waktu tetap berjalan dan jawaban sementara tersimpan.", () => {
-    stopCBTTimer();
-    showView("viewSiswa");
+  jawabanMap[origIdx][pIdx] = val;
+  renderPetaSoal();
+  syncLiveTelemetry("MENGERJAKAN");
+}
+
+export function toggleRagu() {
+  const s = activeSoalList[currentIdx];
+  if (!s) return;
+  raguMap[s._origIdx] = !raguMap[s._origIdx];
+  renderPetaSoal();
+  syncLiveTelemetry("MENGERJAKAN");
+}
+
+export function lompatSoal(idx) {
+  currentIdx = idx;
+  renderCBTSoal();
+  renderPetaSoal();
+  syncLiveTelemetry("MENGERJAKAN");
+}
+
+export function pindahSoal(delta) {
+  if (delta > 0 && currentIdx === activeSoalList.length - 1) {
+    return konfirmasiSelesaiUjian();
+  }
+  const next = currentIdx + delta;
+  if (next >= 0 && next < activeSoalList.length) {
+    currentIdx = next;
+    renderCBTSoal();
+    renderPetaSoal();
+    syncLiveTelemetry("MENGERJAKAN");
+  }
+}
+
+export function confirmKeluarCBT() {
+  askConfirm("Yakin keluar dari ujian? Progres jawaban saat ini belum dikirim.", async () => {
+    await syncLiveTelemetry("OFFLINE");
+    cleanupCbtRuntime();
+    loadSiswaDashboard("UJIAN");
   });
 }
 
 export function konfirmasiSelesaiUjian() {
-  askConfirm("Yakin ingin mengirim semua jawaban sekarang?", () => kirimJawabanUjian(false));
+  const terjawab = countTerjawab();
+  const total = activeSoalList.length;
+  const pesan =
+    terjawab < total
+      ? `Baru ${terjawab} dari ${total} soal yang dijawab. Yakin ingin mengakhiri dan mengirim jawaban sekarang?`
+      : `Semua ${total} soal sudah dijawab. Kirim jawaban ujian sekarang?`;
+  askConfirm(pesan, () => submitUjian(false));
 }
 
-function renderReviewJawabanHTML(d, statusKoreksi) {
-  if (d.tipe === "MENJODOHKAN") {
-    let obj = {};
-    try {
-      obj = typeof d.jawabanSiswa === "string" ? JSON.parse(d.jawabanSiswa || "{}") : d.jawabanSiswa || {};
-    } catch (e) {}
-    const pairs = Array.isArray(d.opsi) ? d.opsi : [];
-    if (pairs.length === 0) {
-      return `<div class="p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-xs"><b>Jawaban Kamu:</b> ${d.jawabanSiswa || "-"}</div>`;
-    }
-    return (
-      `<div class="space-y-1.5 mb-2">` +
-      pairs
+async function submitUjian(isAuto = false) {
+  const user = getCurrentUser();
+  if (!user || !activeUjian) return;
+
+  cleanupCbtRuntime();
+  showLoading(isAuto ? "Mengirim jawaban otomatis..." : "Menghitung nilai ujian...");
+
+  let autoBenar = 0;
+  let autoTotal = 0;
+  let hasEsai = false;
+
+  const sortedByOrig = [...activeSoalList].sort((a, b) => a._origIdx - b._origIdx);
+  const detailJawaban = sortedByOrig.map((s, idx) => {
+    const ans = jawabanMap[s._origIdx];
+    let isBenar = false;
+    let displayAns = ans !== undefined ? ans : "";
+
+    if (s.tipe === "PG" || s.tipe === "LISTENING") {
+      autoTotal += 1;
+      isBenar = String(ans || "").trim().toUpperCase() === String(s.kunci || "").trim().toUpperCase();
+      if (isBenar) autoBenar += 1;
+    } else if (s.tipe === "MENJODOHKAN") {
+      autoTotal += 1;
+      const pairs = Array.isArray(s.opsi) ? s.opsi : [];
+      const ansObj = ans && typeof ans === "object" ? ans : {};
+      let allMatch = pairs.length > 0;
+      displayAns = pairs
         .map((p, pIdx) => {
-          const jwb = String(obj[pIdx] || "-");
-          const ok = jwb.trim() === String(p.kanan || "").trim();
-          return `<div class="p-2 rounded-lg border text-xs flex flex-wrap items-center justify-between gap-2 ${ok ? "bg-emerald-50 border-emerald-200 text-emerald-900" : "bg-rose-50 border-rose-200 text-rose-900"}"><span><b>${p.kiri}</b> → ${jwb}</span><span class="font-bold">${ok ? "✓ Cocok" : "✕ Seharusnya: " + p.kanan}</span></div>`;
+          const picked = ansObj[pIdx] || "-";
+          if (picked !== p.kanan) allMatch = false;
+          return `${p.kiri} → ${picked}`;
         })
-        .join("") +
-      `</div>`
-    );
-  }
-  if (d.tipe === "ISIAN") {
-    const sudah = String(statusKoreksi || "").toLowerCase() === "selesai";
-    return `<div class="p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-xs mb-2"><span class="font-bold text-slate-600 block mb-0.5">Jawaban Kamu:</span><div class="text-slate-900">${formatTextRTL(d.jawabanSiswa || "-")}</div><span class="inline-block mt-1.5 text-[11px] font-semibold ${sudah ? "text-emerald-700" : "text-amber-700"}">${sudah ? "✓ Sudah dikoreksi oleh Guru" : "⏳ Menunggu koreksi Guru"}</span></div>`;
-  }
-  const jwbTeks = d.jawabanSiswaTeks || d.jawabanSiswa || "-";
-  const boxCls = d.benar
-    ? "bg-emerald-50 border-emerald-200 text-emerald-900"
-    : "bg-rose-50 border-rose-200 text-rose-900";
-  let html = `<div class="p-2.5 rounded-lg border text-xs mb-2 ${boxCls}"><span class="font-bold block mb-0.5">${d.benar ? "✓ Jawaban Kamu (Benar):" : "✕ Jawaban Kamu:"}</span><div>${formatTextRTL(jwbTeks)}</div></div>`;
-  if (!d.benar && d.kunciTeks) {
-    html += `<div class="p-2.5 rounded-lg border border-emerald-200 bg-emerald-50/70 text-emerald-900 text-xs mb-2"><span class="font-bold block mb-0.5">🔑 Kunci Jawaban Benar:</span><div>${formatTextRTL(d.kunciTeks)}</div></div>`;
-  }
-  return html;
-}
+        .join("; ");
+      isBenar = allMatch;
+      if (isBenar) autoBenar += 1;
+    } else if (s.tipe === "ISIAN") {
+      hasEsai = true;
+    }
 
-function tampilkanHasilCBT(res, info) {
-  const user = getCurrentUser();
-  document.getElementById("cbtJudul").innerText = info.Judul;
-  document.getElementById("cbtMapel").innerText = info.Mapel;
-  document.getElementById("cbtArena").classList.add("hidden");
-  document.getElementById("cbtHasilBox").classList.remove("hidden");
-  document.getElementById("hasilStatus").innerText = res.statusKoreksi;
-  document.getElementById("hasilFoto").innerHTML = renderAvatarHTML(user.foto, user.nama);
-  document.getElementById("hasilNama").innerText = user.nama;
-  document.getElementById("hasilMeta").innerText = "NISN: " + user.nisn + " • Kelas " + user.kelas;
-  document.getElementById("hasilUjianInfo").innerText = info.Mapel + " — " + info.Judul;
+    return {
+      no: idx + 1,
+      tipe: s.tipe,
+      teks: s.teks,
+      jawabanSiswa: String(displayAns || "-"),
+      kunci: s.tipe === "MENJODOHKAN" ? (s.opsi || []).map(p => `${p.kiri} → ${p.kanan}`).join("; ") : s.kunci || "",
+      benar: isBenar,
+      penjelasan: s.penjelasan || ""
+    };
+  });
 
-  const rank = Number(res.peringkat || 0);
-  const cardEl = document.getElementById("hasilCard");
-  const fotoEl = document.getElementById("hasilFoto");
-  const badgeEl = document.getElementById("hasilRankBadge");
-  if (rank >= 1 && rank <= 3) {
-    const medalIcon = rank === 1 ? "🏆" : rank === 2 ? "🥈" : "🥉";
-    cardEl.className =
-      "relative bg-gradient-to-b from-amber-50/70 to-white border-2 border-amber-400 ring-4 ring-amber-200/60 rounded-2xl p-6 text-center shadow-md overflow-hidden";
-    fotoEl.className =
-      "w-20 h-20 rounded-full bg-amber-100 text-amber-800 border-2 border-amber-400 ring-2 ring-amber-200 overflow-hidden flex items-center justify-center font-bold text-2xl shadow-xs";
-    badgeEl.className =
-      "absolute top-3 right-3 px-3 py-1 rounded-full text-xs font-extrabold flex items-center gap-1.5 bg-amber-100 text-amber-900 border border-amber-300 shadow-xs";
-    badgeEl.innerHTML = `<span>${medalIcon}</span><span>Juara #${rank}</span>`;
-  } else {
-    cardEl.className =
-      "relative bg-white border-2 border-emerald-500 rounded-2xl p-6 text-center shadow-sm overflow-hidden";
-    fotoEl.className =
-      "w-20 h-20 rounded-full bg-emerald-100 text-emerald-800 border-2 border-emerald-500 overflow-hidden flex items-center justify-center font-bold text-2xl shadow-xs";
-    badgeEl.className =
-      "absolute top-3 right-3 px-3 py-1 rounded-full text-xs font-bold flex items-center gap-1 bg-emerald-50 text-emerald-700 border border-emerald-200";
-    badgeEl.innerHTML = rank > 0 ? `<span>Peringkat #${rank}</span>` : "";
-  }
-  if (rank <= 0) badgeEl.classList.add("hidden");
+  const skorOtomatis = autoTotal > 0 ? Math.round((autoBenar / autoTotal) * 100) : 0;
+  const skorAkhir = skorOtomatis;
+  const statusKoreksi = hasEsai ? "Menunggu Koreksi Esai" : "Selesai";
+  const waktu = new Date().toLocaleString("id-ID");
+  const idRekap = "RKP" + Date.now();
+  const docId = `${user.nisn}_${activeUjian.id_ujian}`;
 
-  if (window.anime) {
-    window.anime({
-      targets: { val: 0 },
-      val: res.nilaiAuto,
-      round: 1,
-      duration: 900,
-      update: anim => (document.getElementById("hasilSkorAngka").innerText = anim.animations[0].currentValue)
-    });
-  } else {
-    document.getElementById("hasilSkorAngka").innerText = res.nilaiAuto;
-  }
-
-  const list = res.detail || [];
-  const jmlBenar = list.filter(d => d.tipe !== "ISIAN" && d.benar).length;
-  const jmlSalah = list.filter(d => d.tipe !== "ISIAN" && !d.benar).length;
-  const jmlIsian = list.filter(d => d.tipe === "ISIAN").length;
-
-  document.getElementById("hasilReviewSummary").innerHTML =
-    `<span class="font-bold text-slate-900">📋 Review Jawaban (${list.length} Soal)</span>` +
-    `<div class="flex flex-wrap gap-2 text-xs font-bold">` +
-    `<span class="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800">✓ Benar: ${jmlBenar}</span>` +
-    `<span class="px-2.5 py-1 rounded-lg bg-rose-100 text-rose-800">✕ Kurang Tepat: ${jmlSalah}</span>` +
-    (jmlIsian > 0
-      ? `<span class="px-2.5 py-1 rounded-lg bg-amber-100 text-amber-800">✍️ Isian: ${jmlIsian}</span>`
-      : "") +
-    `</div>`;
-
-  document.getElementById("hasilPembahasanList").innerHTML =
-    list.length === 0
-      ? `<div class="bg-white border border-slate-200 rounded-xl p-4 text-sm text-slate-500 text-center">Detail jawaban belum tersedia untuk ujian ini.</div>`
-      : list
-          .map(d => {
-            const isIsian = d.tipe === "ISIAN";
-            const sudahKoreksi = String(res.statusKoreksi || "").toLowerCase() === "selesai";
-            const badgeCls = isIsian
-              ? sudahKoreksi
-                ? "bg-emerald-100 text-emerald-700"
-                : "bg-amber-100 text-amber-800"
-              : d.benar
-              ? "bg-emerald-100 text-emerald-700"
-              : "bg-rose-100 text-rose-700";
-            const badgeTxt = isIsian
-              ? sudahKoreksi
-                ? "Sudah Dikoreksi"
-                : "Menunggu Koreksi"
-              : d.benar
-              ? "✓ Benar"
-              : "✕ Kurang Tepat";
-            return `
-              <div class="bg-white border border-emerald-100 rounded-xl p-4 text-sm shadow-xs">
-                <div class="flex justify-between items-center mb-2">
-                  <span class="font-bold text-slate-900">Soal #${d.no} <span class="text-xs font-semibold text-slate-500">(${d.tipe})</span></span>
-                  <span class="text-xs font-bold px-2.5 py-0.5 rounded-full ${badgeCls}">${badgeTxt}</span>
-                </div>
-                ${d.bacaan ? `<div class="mb-2 p-2.5 rounded-lg bg-amber-50/70 border border-amber-200 text-xs text-slate-700 max-h-32 overflow-y-auto"><b>📖 Bacaan:</b> ${formatTextRTL(d.bacaan)}</div>` : ""}
-                <div class="text-slate-800 mb-3">${formatTextRTL(d.teks)}</div>
-                ${d.mediaUrl && d.tipe !== "LISTENING" ? `<img src="${fixDriveUrl(d.mediaUrl)}" onclick="zoomImage('${fixDriveUrl(d.mediaUrl)}')" class="max-h-40 rounded-lg border mb-3 cursor-zoom-in" />` : ""}
-                ${renderReviewJawabanHTML(d, res.statusKoreksi)}
-                ${d.penjelasan ? `<div class="p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-600"><b>💡 Pembahasan:</b> ${d.penjelasan}</div>` : ""}
-              </div>`;
-          })
-          .join("");
-}
-
-export async function lihatHasilUjian(idUjian) {
-  const user = getCurrentUser();
-  showLoading("Memuat hasil & review jawaban...");
   try {
-    const [row, semuaNilai] = await Promise.all([
-      fsGetDoc("nilai_ujian", `${user.nisn}_${idUjian}`),
-      fsQuery("nilai_ujian", [["id_ujian", "==", idUjian]])
+    await Promise.all([
+      fsSetDoc(
+        "nilai_ujian",
+        docId,
+        {
+          id_rekap: idRekap,
+          waktu,
+          nisn: String(user.nisn),
+          nama: user.nama,
+          kelas: String(user.kelas),
+          id_ujian: activeUjian.id_ujian,
+          judul_ujian: activeUjian.judul_ujian,
+          mapel: activeUjian.mapel,
+          skor_otomatis: skorOtomatis,
+          skor_esai: 0,
+          skor_akhir: skorAkhir,
+          status_koreksi: statusKoreksi,
+          izin_ulang: "",
+          pindah_tab_count: pindahTabCount,
+          detail_jawaban: detailJawaban
+        },
+        false
+      ),
+      syncLiveTelemetry("SELESAI")
     ]);
-    hideLoading();
-    if (!row) return showToast("Riwayat hasil ujian tidak ditemukan.", "error");
 
-    const pesertaUjian = [...semuaNilai].sort((a, b) => Number(b.skor_akhir || 0) - Number(a.skor_akhir || 0));
-    const idxPeringkat = pesertaUjian.findIndex(n => String(n.nisn) === String(user.nisn));
-    const peringkat = idxPeringkat >= 0 ? idxPeringkat + 1 : 1;
-
-    stopCBTTimer();
-    showView("viewCBT");
-    tampilkanHasilCBT(
-      {
-        nilaiAuto: Number(row.skor_akhir || 0),
-        statusKoreksi: row.status_koreksi || "Selesai",
-        peringkat,
-        detail: row.detail_jawaban || []
-      },
-      { ID_Ujian: idUjian, Judul: row.judul_ujian, Mapel: row.mapel }
-    );
-  } catch (err) {
-    hideLoading();
-    showToast("Gagal memuat hasil ujian: " + err.message, "error");
-  }
-}
-
-export async function kirimJawabanUjian(isAuto = false) {
-  stopCBTTimer();
-  const user = getCurrentUser();
-  showLoading(isAuto ? "Waktu habis! Menyimpan jawaban..." : "Mengirim & menilai jawaban...");
-
-  try {
-    const letters = ["A", "B", "C", "D"];
-    let totalBobotAuto = 0;
-    let skorDiperolehAuto = 0;
-    let adaIsian = false;
-
-    const detail = cbtSoalList.map((s, idx) => {
-      const tipe = s.tipe;
-      const bobot = Number(s.bobot || 10);
-      const jwbSiswa = cbtJawaban[idx];
-      const opsiArr = s.opsi || [];
-      let benar = false;
-      let teksJawaban = "";
-      let jawabanSiswaTeks = "";
-      let kunciTeks = "";
-
-      if (tipe === "PG" || tipe === "LISTENING") {
-        totalBobotAuto += bobot;
-        const jKey = String(jwbSiswa || "").trim().toUpperCase();
-        const kKey = String(s.kunci || "").trim().toUpperCase();
-        teksJawaban = jKey || "-";
-        const jIdx = letters.indexOf(jKey);
-        const kIdx = letters.indexOf(kKey);
-        jawabanSiswaTeks = jIdx >= 0 && opsiArr[jIdx] ? jKey + ". " + opsiArr[jIdx] : jKey || "-";
-        kunciTeks = kIdx >= 0 && opsiArr[kIdx] ? kKey + ". " + opsiArr[kIdx] : kKey;
-
-        if (jKey && jKey === kKey) {
-          benar = true;
-          skorDiperolehAuto += bobot;
-        }
-      } else if (tipe === "MENJODOHKAN") {
-        totalBobotAuto += bobot;
-        const objJwb = jwbSiswa || {};
-        let cocok = 0;
-        opsiArr.forEach((p, pIdx) => {
-          if (String(objJwb[pIdx] || "").trim() === String(p.kanan || "").trim()) cocok++;
-        });
-        if (opsiArr.length > 0 && cocok === opsiArr.length) {
-          benar = true;
-          skorDiperolehAuto += bobot;
-        } else if (opsiArr.length > 0) {
-          skorDiperolehAuto += (cocok / opsiArr.length) * bobot;
-        }
-        teksJawaban = JSON.stringify(objJwb);
-        jawabanSiswaTeks = teksJawaban;
-      } else if (tipe === "ISIAN") {
-        adaIsian = true;
-        teksJawaban = String(jwbSiswa || "-");
-        jawabanSiswaTeks = teksJawaban;
-      }
-
-      return {
-        no: idx + 1,
-        tipe,
-        bacaan: s.bacaan || "",
-        mediaUrl: s.mediaUrl || "",
-        teks: s.teks,
-        opsi: opsiArr,
-        jawabanSiswa: teksJawaban,
-        jawabanSiswaTeks,
-        kunciTeks,
-        benar,
-        penjelasan: s.penjelasan || ""
-      };
-    });
-
-    const nilaiAuto = totalBobotAuto > 0 ? Math.round((skorDiperolehAuto / totalBobotAuto) * 100) : 0;
-    const statusKoreksi = adaIsian ? "Menunggu Koreksi Esai" : "Selesai";
-    const now = new Date();
-    const waktu =
-      String(now.getDate()).padStart(2, "0") +
-      "/" +
-      String(now.getMonth() + 1).padStart(2, "0") +
-      "/" +
-      now.getFullYear() +
-      " " +
-      String(now.getHours()).padStart(2, "0") +
-      ":" +
-      String(now.getMinutes()).padStart(2, "0");
-
-    const docId = `${user.nisn}_${cbtInfo.ID_Ujian}`;
-    const idRekap = "RK" + Date.now();
-
-    await fsSetDoc(
-      "nilai_ujian",
-      docId,
-      {
-        id_rekap: idRekap,
-        waktu,
-        nisn: String(user.nisn),
-        nama: user.nama,
-        kelas: String(user.kelas),
-        id_ujian: cbtInfo.ID_Ujian,
-        judul_ujian: cbtInfo.Judul,
-        mapel: cbtInfo.Mapel,
-        skor_otomatis: nilaiAuto,
-        skor_esai: 0,
-        skor_akhir: nilaiAuto,
-        status_koreksi: statusKoreksi,
-        izin_ulang: "",
-        detail_jawaban: detail
-      },
-      false
-    );
-
-    // Sinkronisasi rekap nilai ke Google Sheets di latar belakang (non-blocking)
     callGAS("syncNilaiSheet", {
       idRekap,
       waktu,
       nisn: user.nisn,
       nama: user.nama,
       kelas: user.kelas,
-      idUjian: cbtInfo.ID_Ujian,
-      judulUjian: cbtInfo.Judul,
-      mapel: cbtInfo.Mapel,
-      skorOtomatis: nilaiAuto,
+      idUjian: activeUjian.id_ujian,
+      judulUjian: activeUjian.judul_ujian,
+      mapel: activeUjian.mapel,
+      skorOtomatis,
       skorEsai: 0,
-      skorAkhir: nilaiAuto,
+      skorAkhir,
       statusKoreksi,
       izinUlang: "",
-      detail
+      detail: detailJawaban
     }).catch(() => {});
 
-    const pesertaUjian = await fsQuery("nilai_ujian", [["id_ujian", "==", cbtInfo.ID_Ujian]]);
-    pesertaUjian.sort((a, b) => Number(b.skor_akhir || 0) - Number(a.skor_akhir || 0));
-    const idxPeringkat = pesertaUjian.findIndex(n => String(n.nisn) === String(user.nisn));
-    const peringkat = idxPeringkat >= 0 ? idxPeringkat + 1 : 1;
-
-    localStorage.removeItem("cbt_" + user.nisn + "_" + cbtInfo.ID_Ujian);
-    localStorage.removeItem("cbt_end_" + user.nisn + "_" + cbtInfo.ID_Ujian);
-
     hideLoading();
-    tampilkanHasilCBT(
-      {
-        nilaiAuto,
-        statusKoreksi,
-        peringkat,
-        detail
-      },
-      cbtInfo
-    );
+    tampilkanHasilCBT(user, activeUjian.mapel, activeUjian.judul_ujian, skorAkhir, statusKoreksi, detailJawaban);
   } catch (err) {
     hideLoading();
     showToast("Gagal mengirim jawaban: " + err.message, "error");
   }
 }
 
-export async function tutupHasilCBT() {
-  await window.loadSiswaDashboard();
+export async function lihatHasilUjian(idUjian) {
+  const user = getCurrentUser();
+  if (!user) return;
+  showLoading("Memuat hasil & pembahasan...");
+  try {
+    const nilaiDoc = await fsGetDoc("nilai_ujian", `${user.nisn}_${idUjian}`);
+    hideLoading();
+    if (!nilaiDoc) return showToast("Data nilai tidak ditemukan.", "error");
+
+    showView("viewCBT");
+    document.getElementById("cbtJudul").innerText = nilaiDoc.judul_ujian || "Hasil Ujian";
+    document.getElementById("cbtMapel").innerText = nilaiDoc.mapel || "";
+
+    tampilkanHasilCBT(
+      user,
+      nilaiDoc.mapel,
+      nilaiDoc.judul_ujian,
+      Number(nilaiDoc.skor_akhir || 0),
+      nilaiDoc.status_koreksi || "Selesai",
+      nilaiDoc.detail_jawaban || []
+    );
+  } catch (err) {
+    hideLoading();
+    showToast("Gagal memuat hasil: " + err.message, "error");
+  }
+}
+
+function tampilkanHasilCBT(user, mapel, judul, skor, statusKoreksi, detailJawaban) {
+  document.getElementById("cbtArena").classList.add("hidden");
+  document.getElementById("cbtHasilBox").classList.remove("hidden");
+
+  document.getElementById("hasilFoto").innerHTML = renderAvatarHTML(user.foto, user.nama);
+  document.getElementById("hasilNama").innerText = user.nama;
+  document.getElementById("hasilMeta").innerText = `NISN: ${user.nisn} • Kelas ${user.kelas}`;
+  document.getElementById("hasilUjianInfo").innerText = `${mapel} — ${judul}`;
+  document.getElementById("hasilSkorAngka").innerText = skor;
+  document.getElementById("hasilStatus").innerText = statusKoreksi;
+
+  const benarCount = detailJawaban.filter(d => d.benar).length;
+  document.getElementById("hasilReviewSummary").innerHTML = `
+    <span class="font-bold text-slate-900">Pembahasan Jawaban</span>
+    <span class="text-xs font-semibold px-3 py-1 rounded-full bg-emerald-50 text-emerald-800">${benarCount} Benar dari ${detailJawaban.length} Soal</span>`;
+
+  document.getElementById("hasilPembahasanList").innerHTML = detailJawaban
+    .map(
+      d => `
+    <div class="card-clean p-4 border-l-4 ${
+      d.tipe === "ISIAN"
+        ? "border-l-amber-400"
+        : d.benar
+        ? "border-l-emerald-600"
+        : "border-l-rose-500"
+    }">
+      <div class="flex justify-between items-center mb-1.5">
+        <span class="text-xs font-bold text-slate-500">Soal #${d.no} (${d.tipe})</span>
+        <span class="text-xs font-bold px-2 py-0.5 rounded ${
+          d.tipe === "ISIAN"
+            ? "bg-amber-100 text-amber-800"
+            : d.benar
+            ? "bg-emerald-100 text-emerald-800"
+            : "bg-rose-100 text-rose-800"
+        }">${d.tipe === "ISIAN" ? "Esai" : d.benar ? "✓ Benar" : "✕ Salah"}</span>
+      </div>
+      <p class="text-sm font-medium text-slate-900 mb-2">${formatTextRTL(d.teks)}</p>
+      <p class="text-xs text-slate-600"><b>Jawaban Anda:</b> ${d.jawabanSiswa}</p>
+      ${d.kunci ? `<p class="text-xs text-emerald-700 mt-0.5"><b>Kunci Jawaban:</b> ${d.kunci}</p>` : ""}
+      ${d.penjelasan ? `<p class="text-xs text-slate-500 mt-1.5 pt-1.5 border-t border-slate-100">💡 ${d.penjelasan}</p>` : ""}
+    </div>`
+    )
+    .join("");
+
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+export function tutupHasilCBT() {
+  cleanupCbtRuntime();
+  loadSiswaDashboard("UJIAN");
 }
 
 Object.assign(window, {
-  stopCBTTimer,
   mulaiUjian,
-  putarAudioCBT,
-  catatPutarAudio,
-  pilihJawabanCBT,
-  ketikJawabanCBT,
-  pilihJodohCBT,
+  lihatHasilUjian,
+  jawabPG,
+  jawabIsian,
+  jawabJodoh,
   toggleRagu,
-  pindahSoal,
   lompatSoal,
+  pindahSoal,
   confirmKeluarCBT,
   konfirmasiSelesaiUjian,
-  lihatHasilUjian,
   tutupHasilCBT
 });
