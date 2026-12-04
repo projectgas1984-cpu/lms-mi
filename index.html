@@ -260,11 +260,11 @@
     </div>
   </div>
 
-  <!-- MODAL DETAIL RIWAYAT LEADERBOARD -->
+  <!-- MODAL DETAIL RIWAYAT LEADERBOARD / INSPEKSI -->
   <div id="detailModal" class="hidden fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl max-w-lg w-full p-5 shadow-xl max-h-[85vh] flex flex-col">
       <div class="flex justify-between items-center pb-3 border-b">
-        <h3 id="detailModalTitle" class="font-bold text-slate-900">Detail Riwayat Latihan</h3>
+        <h3 id="detailModalTitle" class="font-bold text-slate-900">Detail</h3>
         <button onclick="document.getElementById('detailModal').classList.add('hidden')" class="text-slate-400 hover:text-slate-700 font-bold">✕</button>
       </div>
       <div id="detailModalBody" class="mt-3 overflow-y-auto space-y-2 text-sm"></div>
@@ -590,6 +590,7 @@
       </div>
       <nav class="flex-1 p-3.5 space-y-1.5">
         <button onclick="switchGuruTab('BERANDA')" id="gSideBeranda" class="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-sm font-semibold bg-emerald-700 text-white"><span>🏠 Beranda</span></button>
+        <button onclick="switchGuruTab('LIVE')" id="gSideLive" class="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-emerald-50"><span>🖥️ Live Kelas 2D</span></button>
         <button onclick="switchGuruTab('BUAT')" id="gSideBuat" class="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-emerald-50"><span>📷 Buat Soal</span></button>
         <button onclick="switchGuruTab('BANK')" id="gSideBank" class="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-emerald-50"><span>📚 Bank Soal</span></button>
         <button onclick="switchGuruTab('MATERI')" id="gSideMateri" class="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-emerald-50"><span>📖 Materi</span></button>
@@ -626,6 +627,7 @@
               <p class="text-xs sm:text-sm text-emerald-100 mt-1">Kelola bahan ajar, pindai LKS/PDF atau buat soal AI dari kisi-kisi, dan pantau capaian belajar siswa.</p>
             </div>
             <div class="flex flex-wrap gap-2 shrink-0">
+              <button onclick="switchGuruTab('LIVE')" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs sm:text-sm transition">🖥️ Pantau Kelas 2D</button>
               <button onclick="batalEditUjian(); switchGuruTab('BUAT')" class="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs sm:text-sm transition">📷 Scan / Buat Soal AI</button>
               <button onclick="openGuruMateriModal()" class="px-4 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-semibold text-xs sm:text-sm transition">+ Tambah Materi</button>
             </div>
@@ -678,6 +680,22 @@
               <div id="guruRecentList" class="space-y-2.5 flex-1 text-sm"></div>
             </div>
           </div>
+        </div>
+
+        <!-- LIVE MONITORING RUANG KELAS 2D GURU -->
+        <div id="guruPanelLive" class="hidden space-y-5">
+          <div class="madrasah-pattern rounded-2xl p-5 text-white flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h3 class="font-bold text-lg">🖥️ Papan Pantau Ruang Kelas 2D (Live)</h3>
+              <div id="liveBoardStats" class="flex flex-wrap gap-2 mt-2"></div>
+            </div>
+            <select id="liveFilterKelas" onchange="renderGuruLiveClassroom()" class="px-3 py-2 rounded-xl bg-white text-slate-900 text-xs font-semibold">
+              <option value="">Semua Kelas</option>
+              <option value="1">Kelas 1</option><option value="2">Kelas 2</option><option value="3">Kelas 3</option>
+              <option value="4">Kelas 4</option><option value="5">Kelas 5</option><option value="6">Kelas 6</option>
+            </select>
+          </div>
+          <div id="guruLiveGrid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3.5"></div>
         </div>
 
         <!-- BUAT SOAL GURU -->
@@ -853,14 +871,13 @@
     <!-- Bottom Bar Mobile Guru -->
     <nav class="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 flex items-center safe-bottom-nav shadow-lg">
       <button onclick="switchGuruTab('BERANDA')" id="gBotBeranda" class="relative flex-1 flex flex-col items-center justify-center py-1.5 text-emerald-700 font-bold"><span class="text-base leading-none">🏠</span><span class="text-[10px] mt-1">Beranda</span></button>
+      <button onclick="switchGuruTab('LIVE')" id="gBotLive" class="relative flex-1 flex flex-col items-center justify-center py-1.5 text-slate-400 font-medium"><span class="text-base leading-none">🖥️</span><span class="text-[10px] mt-1">Live</span></button>
       <button onclick="switchGuruTab('BUAT')" id="gBotBuat" class="relative flex-1 flex flex-col items-center justify-center py-1.5 text-slate-400 font-medium"><span class="text-base leading-none">📷</span><span class="text-[10px] mt-1">Buat</span></button>
       <button onclick="switchGuruTab('BANK')" id="gBotBank" class="relative flex-1 flex flex-col items-center justify-center py-1.5 text-slate-400 font-medium"><span class="text-base leading-none">📚</span><span class="text-[10px] mt-1">Bank</span></button>
-      <button onclick="switchGuruTab('MATERI')" id="gBotMateri" class="relative flex-1 flex flex-col items-center justify-center py-1.5 text-slate-400 font-medium"><span class="text-base leading-none">📖</span><span class="text-[10px] mt-1">Materi</span></button>
       <button onclick="switchGuruTab('NILAI')" id="gBotNilai" class="relative flex-1 flex flex-col items-center justify-center py-1.5 text-slate-400 font-medium">
         <span class="text-base leading-none">📊</span><span class="text-[10px] mt-1">Nilai</span>
         <span id="gBotNilaiBadge" class="hidden absolute top-1 right-2 px-1.5 rounded-full text-[9px] font-bold bg-amber-500 text-white">0</span>
       </button>
-      <button onclick="switchGuruTab('PERINGKAT')" id="gBotPeringkat" class="relative flex-1 flex flex-col items-center justify-center py-1.5 text-slate-400 font-medium"><span class="text-base leading-none">🏆</span><span class="text-[10px] mt-1">Juara</span></button>
     </nav>
   </section>
 
@@ -877,6 +894,7 @@
       </div>
       <nav class="flex-1 p-3.5 space-y-1.5">
         <button onclick="switchAdminTab('BERANDA')" id="aSideBeranda" class="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold bg-slate-900 text-white"><span>🏠</span><span>Ringkasan</span></button>
+        <button onclick="switchAdminTab('LIVE')" id="aSideLive" class="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100"><span>🖥️</span><span>Ruang IT 2D</span></button>
         <button onclick="switchAdminTab('SISWA')" id="aSideSiswa" class="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100"><span>🎓</span><span>Direktori Siswa</span></button>
         <button onclick="switchAdminTab('GURU')" id="aSideGuru" class="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100"><span>👨‍🏫</span><span>Direktori Guru</span></button>
         <button onclick="switchAdminTab('MAPEL')" id="aSideMapel" class="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100"><span>📚</span><span>Master Mapel</span></button>
@@ -913,8 +931,9 @@
               <p class="text-xs sm:text-sm text-slate-300 mt-1">Pantau populasi siswa, atur kurikulum KMA 450/2024, dan sinkronkan data Google Sheets.</p>
             </div>
             <div class="flex flex-wrap gap-2 shrink-0">
+              <button onclick="switchAdminTab('LIVE')" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs sm:text-sm transition">🖥️ Ruang IT 2D</button>
               <button onclick="adminMigrasiDariSheets()" class="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs sm:text-sm transition">🔄 Migrasi dari Sheets</button>
-              <button onclick="document.getElementById('admAddSiswaModal').classList.remove('hidden')" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs sm:text-sm transition">+ Tambah Siswa</button>
+              <button onclick="document.getElementById('admAddSiswaModal').classList.remove('hidden')" class="px-4 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-semibold text-xs sm:text-sm transition">+ Tambah Siswa</button>
             </div>
           </div>
 
@@ -961,6 +980,41 @@
                 <p class="text-sm font-bold text-slate-900">👨‍🏫 + Tambah Akun Guru</p>
                 <p class="text-xs text-slate-600">Daftarkan akun pendidik baru</p>
               </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- RUANG SERVER & JARINGAN IT 2D ADMIN -->
+        <div id="adminPanelLive" class="hidden space-y-5">
+          <div class="admin-pattern rounded-2xl p-6 text-white space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 class="font-bold text-lg">🖥️ Ruang Server & Monitoring Jaringan IT 2D</h3>
+                <p class="text-xs text-slate-300">Pemantauan latensi database, beban CBT aktif, dan log lalu-lintas langsung</p>
+              </div>
+              <button onclick="tesPingJaringanIT()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold">🔄 Tes Ping Sekarang</button>
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div class="p-3.5 rounded-xl bg-white/10 border border-white/10">
+                <p class="text-[11px] text-slate-300">Ping Firestore</p>
+                <p id="itPingFirestore" class="text-xl font-extrabold text-emerald-400">-- ms</p>
+              </div>
+              <div class="p-3.5 rounded-xl bg-white/10 border border-white/10">
+                <p class="text-[11px] text-slate-300">Ping Apps Script</p>
+                <p id="itPingGAS" class="text-xl font-extrabold text-emerald-400">-- ms</p>
+              </div>
+              <div class="p-3.5 rounded-xl bg-white/10 border border-white/10">
+                <p class="text-[11px] text-slate-300">CBT Aktif</p>
+                <p id="itCountAktif" class="text-xl font-extrabold text-white">0</p>
+              </div>
+              <div class="p-3.5 rounded-xl bg-white/10 border border-white/10">
+                <p class="text-[11px] text-slate-300">Peringatan Tab</p>
+                <p id="itCountCurang" class="text-xl font-extrabold text-rose-400">0</p>
+              </div>
+            </div>
+            <div class="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800 space-y-1">
+              <p class="text-[10px] uppercase tracking-wider text-slate-400 font-bold mb-1">Live Server Log Ticker</p>
+              <div id="itLiveLogTicker" class="space-y-1"></div>
             </div>
           </div>
         </div>
@@ -1062,9 +1116,9 @@
     <!-- Bottom Bar Mobile Admin -->
     <nav class="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 flex items-center safe-bottom-nav shadow-lg">
       <button onclick="switchAdminTab('BERANDA')" id="aBotBeranda" class="flex-1 flex flex-col items-center justify-center py-1.5 text-slate-900 font-bold"><span class="text-lg leading-none">🏠</span><span class="text-[10px] mt-1">Ringkas</span></button>
+      <button onclick="switchAdminTab('LIVE')" id="aBotLive" class="flex-1 flex flex-col items-center justify-center py-1.5 text-slate-400 font-medium"><span class="text-lg leading-none">🖥️</span><span class="text-[10px] mt-1">IT 2D</span></button>
       <button onclick="switchAdminTab('SISWA')" id="aBotSiswa" class="flex-1 flex flex-col items-center justify-center py-1.5 text-slate-400 font-medium"><span class="text-lg leading-none">🎓</span><span class="text-[10px] mt-1">Siswa</span></button>
       <button onclick="switchAdminTab('GURU')" id="aBotGuru" class="flex-1 flex flex-col items-center justify-center py-1.5 text-slate-400 font-medium"><span class="text-lg leading-none">👨‍🏫</span><span class="text-[10px] mt-1">Guru</span></button>
-      <button onclick="switchAdminTab('MAPEL')" id="aBotMapel" class="flex-1 flex flex-col items-center justify-center py-1.5 text-slate-400 font-medium"><span class="text-lg leading-none">📚</span><span class="text-[10px] mt-1">Mapel</span></button>
       <button onclick="switchAdminTab('MAINT')" id="aBotMaint" class="flex-1 flex flex-col items-center justify-center py-1.5 text-slate-400 font-medium"><span class="text-lg leading-none">🛠️</span><span class="text-[10px] mt-1">Sistem</span></button>
     </nav>
   </section>
@@ -1080,6 +1134,7 @@
     import "./js/cbt.js";
     import "./js/guru.js";
     import "./js/admin.js";
+    import "./js/live_monitor.js";
 
     window.closeConfirm = closeConfirm;
     window.closePrompt = closePrompt;
