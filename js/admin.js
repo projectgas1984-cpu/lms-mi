@@ -16,20 +16,44 @@ let adminCacheData = null;
 let adminEditCtx = null;
 let activeAdminTab = "BERANDA";
 
+const ADMIN_TAB_TITLES = {
+  BERANDA: "Ringkasan Sistem",
+  SISWA: "Direktori Peserta Didik",
+  GURU: "Direktori Guru & Operator",
+  MAPEL: "Master Mata Pelajaran",
+  MAINT: "Pengaturan & Sinkronisasi"
+};
+
 export function switchAdminTab(tab) {
   activeAdminTab = tab;
   ["BERANDA", "SISWA", "GURU", "MAPEL", "MAINT"].forEach(t => {
     const cap = t.charAt(0) + t.slice(1).toLowerCase();
-    document.getElementById("adminPanel" + cap).classList.toggle("hidden", t !== tab);
-    document.getElementById("aTab" + cap).className =
-      t === tab
-        ? "px-3.5 py-1.5 rounded-xl font-semibold bg-slate-900 text-white whitespace-nowrap"
-        : "px-3.5 py-1.5 rounded-xl font-semibold hover:bg-slate-100 whitespace-nowrap";
+    const panel = document.getElementById("adminPanel" + cap);
+    if (panel) panel.classList.toggle("hidden", t !== tab);
+
+    const sideBtn = document.getElementById("aSide" + cap);
+    if (sideBtn) {
+      sideBtn.className =
+        t === tab
+          ? "w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold bg-slate-900 text-white shadow-xs transition"
+          : "w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition";
+    }
+
+    const botBtn = document.getElementById("aBot" + cap);
+    if (botBtn) {
+      botBtn.className =
+        t === tab
+          ? "flex-1 flex flex-col items-center justify-center py-1.5 text-slate-900 font-bold"
+          : "flex-1 flex flex-col items-center justify-center py-1.5 text-slate-400 hover:text-slate-600 font-medium";
+    }
   });
+
+  const titleEl = document.getElementById("adminPageTitle");
+  if (titleEl) titleEl.innerText = ADMIN_TAB_TITLES[tab] || "Panel Admin";
 }
 
 export async function loadAdminDashboard(targetTab = "BERANDA") {
-  showLoading("Memuat beranda admin...");
+  showLoading("Memuat pusat kendali admin...");
   try {
     const [siswaDocs, guruDocs, mapelDocs, sysDoc] = await Promise.all([
       fsGetAll("users_siswa"),
@@ -110,46 +134,14 @@ export async function loadAdminDashboard(targetTab = "BERANDA") {
       });
     }
 
-    document.getElementById("admSiswaBody").innerHTML = siswa
-      .map(
-        s => `
-      <tr>
-        <td class="p-3"><div class="w-9 h-9 rounded-full bg-emerald-100 text-emerald-800 overflow-hidden flex items-center justify-center font-bold text-xs">${renderAvatarHTML(s.Foto_URL, s.Nama)}</div></td>
-        <td class="p-3">${s.NISN}</td>
-        <td class="p-3 font-semibold">${s.Nama}</td>
-        <td class="p-3">Kelas ${s.Kelas}</td>
-        <td class="p-3"><span class="text-xs font-bold px-2 py-0.5 rounded ${s.Status === "AKTIF" ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"}">${s.Status}</span></td>
-        <td class="p-3 flex flex-wrap gap-1.5">
-          <button onclick="bukaEditSiswa('${s.NISN}')" class="px-2.5 py-1 rounded bg-emerald-50 text-emerald-800 text-xs font-semibold">✏️ Edit</button>
-          <button onclick="adminResetPin('${s.NISN}')" class="px-2.5 py-1 rounded bg-slate-100 text-xs font-semibold">Reset PIN</button>
-          <button onclick="adminToggleSiswa('${s.NISN}')" class="px-2.5 py-1 rounded bg-amber-100 text-xs font-semibold">Kunci/Buka</button>
-        </td>
-      </tr>`
-      )
-      .join("");
-
-    document.getElementById("admGuruBody").innerHTML = guru
-      .map(
-        g => `
-      <tr>
-        <td class="p-3">${g.NIP_Username}</td>
-        <td class="p-3 font-semibold">${g.Nama_Guru}</td>
-        <td class="p-3">${g.Role}</td>
-        <td class="p-3"><span class="text-xs font-bold px-2 py-0.5 rounded ${g.Status === "AKTIF" ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"}">${g.Status}</span></td>
-        <td class="p-3 flex flex-wrap gap-1.5">
-          <button onclick="bukaEditGuru('${g.NIP_Username}')" class="px-2.5 py-1 rounded bg-emerald-50 text-emerald-800 text-xs font-semibold">✏️ Edit</button>
-          <button onclick="adminResetPass('${g.NIP_Username}')" class="px-2.5 py-1 rounded bg-slate-100 text-xs font-semibold">Reset Pass</button>
-          <button onclick="adminToggleGuru('${g.NIP_Username}')" class="px-2.5 py-1 rounded bg-amber-100 text-xs font-semibold">Kunci/Buka</button>
-        </td>
-      </tr>`
-      )
-      .join("");
+    renderAdminSiswaTable();
+    renderAdminGuruTable();
 
     document.getElementById("admMapelList").innerHTML = [1, 2, 3, 4, 5, 6]
       .map(k => {
         const items = mapel.filter(m => String(m.Kelas) === String(k));
         return `
-        <div class="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs flex flex-col">
+        <div class="card-clean overflow-hidden flex flex-col">
           <div class="bg-slate-900 text-white px-4 py-3 flex items-center justify-between">
             <h4 class="font-bold text-sm">Kelas ${k}</h4>
             <span class="text-xs px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-semibold">${items.length} Mapel</span>
@@ -183,6 +175,74 @@ export async function loadAdminDashboard(targetTab = "BERANDA") {
     hideLoading();
     showToast("Gagal memuat data admin: " + err.message, "error");
   }
+}
+
+export function renderAdminSiswaTable() {
+  if (!adminCacheData) return;
+  const search = (document.getElementById("admSearchSiswa")?.value || "").trim().toLowerCase();
+  const kelasFilter = (document.getElementById("admFilterKelasSiswa")?.value || "").trim();
+
+  const filtered = adminCacheData.siswa.filter(s => {
+    const matchKelas = !kelasFilter || String(s.Kelas) === kelasFilter;
+    const matchSearch =
+      !search ||
+      s.Nama.toLowerCase().includes(search) ||
+      String(s.NISN).toLowerCase().includes(search);
+    return matchKelas && matchSearch;
+  });
+
+  document.getElementById("admSiswaBody").innerHTML =
+    filtered.length === 0
+      ? `<tr><td colspan="6" class="p-5 text-center text-slate-400">Tidak ada siswa yang sesuai pencarian.</td></tr>`
+      : filtered
+          .map(
+            s => `
+      <tr>
+        <td class="p-3"><div class="w-9 h-9 rounded-full bg-emerald-100 text-emerald-800 overflow-hidden flex items-center justify-center font-bold text-xs">${renderAvatarHTML(s.Foto_URL, s.Nama)}</div></td>
+        <td class="p-3">${s.NISN}</td>
+        <td class="p-3 font-semibold">${s.Nama}</td>
+        <td class="p-3">Kelas ${s.Kelas}</td>
+        <td class="p-3"><span class="text-xs font-bold px-2 py-0.5 rounded ${s.Status === "AKTIF" ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"}">${s.Status}</span></td>
+        <td class="p-3 flex flex-wrap gap-1.5">
+          <button onclick="bukaEditSiswa('${s.NISN}')" class="px-2.5 py-1 rounded bg-emerald-50 text-emerald-800 text-xs font-semibold">✏️ Edit</button>
+          <button onclick="adminResetPin('${s.NISN}')" class="px-2.5 py-1 rounded bg-slate-100 text-xs font-semibold">Reset PIN</button>
+          <button onclick="adminToggleSiswa('${s.NISN}')" class="px-2.5 py-1 rounded bg-amber-100 text-xs font-semibold">Kunci/Buka</button>
+        </td>
+      </tr>`
+          )
+          .join("");
+}
+
+export function renderAdminGuruTable() {
+  if (!adminCacheData) return;
+  const search = (document.getElementById("admSearchGuru")?.value || "").trim().toLowerCase();
+
+  const filtered = adminCacheData.guru.filter(
+    g =>
+      !search ||
+      g.Nama_Guru.toLowerCase().includes(search) ||
+      String(g.NIP_Username).toLowerCase().includes(search)
+  );
+
+  document.getElementById("admGuruBody").innerHTML =
+    filtered.length === 0
+      ? `<tr><td colspan="5" class="p-5 text-center text-slate-400">Tidak ada akun guru yang sesuai pencarian.</td></tr>`
+      : filtered
+          .map(
+            g => `
+      <tr>
+        <td class="p-3">${g.NIP_Username}</td>
+        <td class="p-3 font-semibold">${g.Nama_Guru}</td>
+        <td class="p-3">${g.Role}</td>
+        <td class="p-3"><span class="text-xs font-bold px-2 py-0.5 rounded ${g.Status === "AKTIF" ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"}">${g.Status}</span></td>
+        <td class="p-3 flex flex-wrap gap-1.5">
+          <button onclick="bukaEditGuru('${g.NIP_Username}')" class="px-2.5 py-1 rounded bg-emerald-50 text-emerald-800 text-xs font-semibold">✏️ Edit</button>
+          <button onclick="adminResetPass('${g.NIP_Username}')" class="px-2.5 py-1 rounded bg-slate-100 text-xs font-semibold">Reset Pass</button>
+          <button onclick="adminToggleGuru('${g.NIP_Username}')" class="px-2.5 py-1 rounded bg-amber-100 text-xs font-semibold">Kunci/Buka</button>
+        </td>
+      </tr>`
+          )
+          .join("");
 }
 
 export function bukaEditSiswa(nisn) {
@@ -326,6 +386,7 @@ export async function adminTambahSiswa() {
     document.getElementById("admNamaSiswa").value = "";
     document.getElementById("admFotoSiswa").value = "";
     document.getElementById("admFotoLabel").innerText = "📷 Foto (Opsional)";
+    document.getElementById("admAddSiswaModal").classList.add("hidden");
     hideLoading();
     showToast("Siswa berhasil ditambahkan.");
     await loadAdminDashboard("SISWA");
@@ -392,6 +453,7 @@ export async function adminTambahGuru() {
     );
     document.getElementById("admNip").value = "";
     document.getElementById("admNamaGuru").value = "";
+    document.getElementById("admAddGuruModal").classList.add("hidden");
     hideLoading();
     showToast("Akun guru berhasil ditambahkan.");
     await loadAdminDashboard("GURU");
@@ -570,6 +632,8 @@ export function adminMigrasiDariSheets() {
 Object.assign(window, {
   switchAdminTab,
   loadAdminDashboard,
+  renderAdminSiswaTable,
+  renderAdminGuruTable,
   bukaEditSiswa,
   bukaEditGuru,
   bukaEditMapel,
