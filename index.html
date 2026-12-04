@@ -340,7 +340,6 @@
 
   <!-- 3. DASHBOARD SISWA (ADAPTIVE SHELL) -->
   <section id="viewSiswa" class="hidden flex-1 flex flex-col lg:flex-row min-h-screen">
-    <!-- Sidebar Desktop -->
     <aside class="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-white border-r border-slate-200 z-30">
       <div class="p-5 border-b border-slate-100 flex items-center gap-3">
         <div class="w-10 h-10 rounded-xl bg-emerald-700 text-white flex items-center justify-center font-bold text-sm">MI</div>
@@ -360,7 +359,6 @@
       </div>
     </aside>
 
-    <!-- Main Area Siswa -->
     <div class="flex-1 lg:pl-64 flex flex-col min-h-screen pb-20 lg:pb-8">
       <header class="sticky top-0 z-20 bg-white/95 backdrop-blur-xs border-b border-slate-200 px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
         <div class="flex items-center gap-3 min-w-0">
@@ -381,7 +379,6 @@
       </header>
 
       <main class="max-w-5xl mx-auto w-full p-4 sm:p-6 space-y-6 flex-1">
-        <!-- TAB BERANDA SISWA -->
         <div id="siswaPanelBeranda" class="space-y-6">
           <div class="madrasah-pattern rounded-2xl p-5 sm:p-6 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs">
             <div class="flex items-center gap-4 min-w-0">
@@ -420,7 +417,6 @@
           </div>
         </div>
 
-        <!-- TAB MATERI SISWA (DENGAN FOCUS MODE) -->
         <div id="siswaPanelMateri" class="hidden space-y-5">
           <div id="siswaMateriMapelList" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5"></div>
 
@@ -446,7 +442,6 @@
           </div>
         </div>
 
-        <!-- TAB UJIAN SISWA -->
         <div id="siswaPanelUjian" class="hidden space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <h3 class="font-bold text-slate-900">Daftar Ujian & Latihan</h3>
@@ -459,7 +454,6 @@
           <div id="siswaUjianList" class="grid grid-cols-1 lg:grid-cols-2 gap-4"></div>
         </div>
 
-        <!-- TAB PERINGKAT SISWA -->
         <div id="siswaPanelPeringkat" class="hidden space-y-5">
           <div id="siswaPodiumBox" class="grid grid-cols-1 sm:grid-cols-3 gap-3.5"></div>
           <div class="card-clean p-5">
@@ -480,7 +474,6 @@
       </main>
     </div>
 
-    <!-- Bottom Bar Mobile Siswa -->
     <nav class="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 flex items-center safe-bottom-nav shadow-lg">
       <button onclick="switchSiswaTab('BERANDA')" id="sBotBeranda" class="flex-1 flex flex-col items-center justify-center py-1.5 text-emerald-700 font-bold"><span class="text-lg leading-none">🏠</span><span class="text-[10px] mt-1">Beranda</span></button>
       <button onclick="switchSiswaTab('MATERI')" id="sBotMateri" class="flex-1 flex flex-col items-center justify-center py-1.5 text-slate-400 font-medium"><span class="text-lg leading-none">📖</span><span class="text-[10px] mt-1">Materi</span></button>
@@ -579,7 +572,6 @@
 
   <!-- 5. DASHBOARD GURU (ADAPTIVE SHELL) -->
   <section id="viewGuru" class="hidden flex-1 flex flex-col lg:flex-row min-h-screen">
-    <!-- Sidebar Desktop Guru -->
     <aside class="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-white border-r border-slate-200 z-30">
       <div class="p-5 border-b border-slate-100 flex items-center gap-3">
         <div class="w-10 h-10 rounded-xl bg-emerald-800 text-amber-200 flex items-center justify-center font-bold text-sm">MI</div>
@@ -605,7 +597,6 @@
       </div>
     </aside>
 
-    <!-- Main Area Guru -->
     <div class="flex-1 lg:pl-64 flex flex-col min-h-screen pb-20 lg:pb-8">
       <header class="sticky top-0 z-20 bg-white/95 backdrop-blur-xs border-b border-slate-200 px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
         <div>
@@ -695,9 +686,8 @@
               <option value="4">Kelas 4</option><option value="5">Kelas 5</option><option value="6">Kelas 6</option>
             </select>
           </div>
-          
           <div class="card-clean p-3 sm:p-4">
-            <canvas id="guruLiveCanvas" class="w-full h-[420px] rounded-xl cursor-pointer block"></canvas>
+            <canvas id="guruLiveCanvas" width="800" height="420" class="w-full h-[420px] rounded-xl cursor-pointer block bg-slate-50"></canvas>
           </div>
           <div id="guruLiveRoster" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5"></div>
         </div>
@@ -790,7 +780,6 @@
             <div id="draftSoalContainer" class="space-y-4"></div>
           </div>
 
-          <!-- Sticky Save Bar -->
           <div id="saveSoalBar" class="hidden sticky bottom-20 lg:bottom-4 z-20 bg-slate-900 text-white rounded-2xl p-3.5 sm:p-4 shadow-xl flex flex-wrap items-center justify-between gap-3">
             <span id="draftSoalCountLabel" class="text-xs sm:text-sm font-semibold text-emerald-300">Draft: 0 Soal siap disimpan</span>
             <button id="btnSimpanUjian" onclick="simpanSemuaSoal()" class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs sm:text-sm transition">Simpan ke Bank Soal</button>
@@ -872,7 +861,6 @@
       </main>
     </div>
 
-    <!-- Bottom Bar Mobile Guru -->
     <nav class="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 flex items-center safe-bottom-nav shadow-lg">
       <button onclick="switchGuruTab('BERANDA')" id="gBotBeranda" class="relative flex-1 flex flex-col items-center justify-center py-1.5 text-emerald-700 font-bold"><span class="text-base leading-none">🏠</span><span class="text-[10px] mt-1">Beranda</span></button>
       <button onclick="switchGuruTab('LIVE')" id="gBotLive" class="relative flex-1 flex flex-col items-center justify-center py-1.5 text-slate-400 font-medium"><span class="text-base leading-none">🖥️</span><span class="text-[10px] mt-1">Live</span></button>
@@ -887,7 +875,6 @@
 
   <!-- 6. DASHBOARD ADMIN (ADAPTIVE SHELL) -->
   <section id="viewAdmin" class="hidden flex-1 flex flex-col lg:flex-row min-h-screen">
-    <!-- Sidebar Desktop Admin -->
     <aside class="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-white border-r border-slate-200 z-30">
       <div class="p-5 border-b border-slate-100 flex items-center gap-3">
         <div class="w-10 h-10 rounded-xl bg-slate-900 text-emerald-300 flex items-center justify-center font-bold text-sm">OP</div>
@@ -909,7 +896,6 @@
       </div>
     </aside>
 
-    <!-- Main Area Admin -->
     <div class="flex-1 lg:pl-64 flex flex-col min-h-screen pb-20 lg:pb-8">
       <header class="sticky top-0 z-20 bg-white/95 backdrop-blur-xs border-b border-slate-200 px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
         <div>
@@ -923,7 +909,6 @@
       </header>
 
       <main class="max-w-6xl mx-auto w-full p-4 sm:p-6 space-y-6 flex-1">
-        <!-- RINGKASAN ADMIN -->
         <div id="adminPanelBeranda" class="space-y-6">
           <div class="admin-pattern rounded-2xl p-5 sm:p-6 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs">
             <div>
@@ -988,7 +973,6 @@
           </div>
         </div>
 
-        <!-- RUANG SERVER & JARINGAN IT 2D ADMIN -->
         <div id="adminPanelLive" class="hidden space-y-5">
           <div class="admin-pattern rounded-2xl p-6 text-white space-y-4">
             <div class="flex flex-wrap items-center justify-between gap-3">
@@ -1023,7 +1007,6 @@
           </div>
         </div>
 
-        <!-- DIREKTORI SISWA -->
         <div id="adminPanelSiswa" class="hidden space-y-4">
           <div class="card-clean p-5 space-y-4">
             <div class="flex flex-wrap items-center justify-between gap-3">
@@ -1052,7 +1035,6 @@
           </div>
         </div>
 
-        <!-- DIREKTORI GURU -->
         <div id="adminPanelGuru" class="hidden space-y-4">
           <div class="card-clean p-5 space-y-4">
             <div class="flex flex-wrap items-center justify-between gap-3">
@@ -1074,7 +1056,6 @@
           </div>
         </div>
 
-        <!-- MASTER MAPEL -->
         <div id="adminPanelMapel" class="hidden space-y-4">
           <div class="card-clean p-5 space-y-3">
             <div class="flex flex-wrap justify-between items-center gap-2">
@@ -1093,7 +1074,6 @@
           <div id="admMapelList" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 text-sm"></div>
         </div>
 
-        <!-- SISTEM & MAINTENANCE -->
         <div id="adminPanelMaint" class="hidden grid grid-cols-1 lg:grid-cols-2 gap-5">
           <div class="card-clean p-5 space-y-4">
             <h3 class="font-bold text-slate-900">Pengaturan Mode Maintenance</h3>
@@ -1117,7 +1097,6 @@
       </main>
     </div>
 
-    <!-- Bottom Bar Mobile Admin -->
     <nav class="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 flex items-center safe-bottom-nav shadow-lg">
       <button onclick="switchAdminTab('BERANDA')" id="aBotBeranda" class="flex-1 flex flex-col items-center justify-center py-1.5 text-slate-900 font-bold"><span class="text-lg leading-none">🏠</span><span class="text-[10px] mt-1">Ringkas</span></button>
       <button onclick="switchAdminTab('LIVE')" id="aBotLive" class="flex-1 flex flex-col items-center justify-center py-1.5 text-slate-400 font-medium"><span class="text-lg leading-none">🖥️</span><span class="text-[10px] mt-1">IT 2D</span></button>
