@@ -7,6 +7,7 @@ let unsubAdminLive = null;
 let adminPingInterval = null;
 let liveSessionsCache = [];
 let adminLogHistory = [];
+let isReadOnlyDisplay = false;
 
 // State Animasi Ruang Kelas 2D (Guru)
 let animFrameId = null;
@@ -54,6 +55,12 @@ const itOperatorWalker = {
 
 let signalParticles = [];
 
+function hasUnackedTabSwitch(s) {
+  const totalTab = Number(s.pindah_tab_count || 0);
+  const ackedTab = Number(s.pindah_tab_ack || 0);
+  return totalTab > ackedTab;
+}
+
 function getStatusVisual(s) {
   const now = Date.now();
   const lastBeat = s.last_heartbeat ? new Date(s.last_heartbeat).getTime() : 0;
@@ -81,10 +88,11 @@ function getStatusVisual(s) {
       htmlBadge: "bg-slate-200 text-slate-600"
     };
   }
-  if (Number(s.pindah_tab_count || 0) > 0) {
+  if (hasUnackedTabSwitch(s)) {
+    const tegurKe = Number(s.teguran_count || 0);
     return {
       key: "CURANG",
-      label: `Keluar Tab ${s.pindah_tab_count}x`,
+      label: `Keluar Tab ${s.pindah_tab_count}x${tegurKe > 0 ? ` (P${tegurKe}/3)` : ""}`,
       color: "#ef4444",
       screen: "#f87171",
       badgeBg: "#fee2e2",
@@ -103,9 +111,10 @@ function getStatusVisual(s) {
       htmlBadge: "bg-amber-100 text-amber-800"
     };
   }
+  const tegurKe = Number(s.teguran_count || 0);
   return {
     key: "MENGERJAKAN",
-    label: "Mengerjakan",
+    label: tegurKe > 0 ? `Mengerjakan (P${tegurKe}/3)` : "Mengerjakan",
     color: "#10b981",
     screen: "#34d399",
     badgeBg: "#d1fae5",
@@ -271,7 +280,7 @@ function drawStudentDeskCharacter(context, session, pos, idx) {
 }
 
 function updateAndDrawTeacherWalker(context, width, height, sessions) {
-  const alertSession = sessions.find(s => Number(s.pindah_tab_count || 0) > 0 && s.status !== "SELESAI");
+  const alertSession = sessions.find(s => hasUnackedTabSwitch(s) && s.status !== "SELESAI");
 
   if (alertSession && alertSession._pos) {
     teacherWalker.targetX = alertSession._pos.x + 28;
@@ -440,7 +449,7 @@ function renderClassroomLoop() {
 }
 
 function handleCanvasClick(ev) {
-  if (!canvasEl) return;
+  if (!canvasEl || isReadOnlyDisplay) return;
   const rect = canvasEl.getBoundingClientRect();
   const clickX = ev.clientX - rect.left;
   const clickY = ev.clientY - rect.top;
@@ -452,7 +461,8 @@ function handleCanvasClick(ev) {
   }
 }
 
-export function startGuruLiveMonitor() {
+export function startGuruLiveMonitor(readOnly = false) {
+  isReadOnlyDisplay = Boolean(readOnly);
   canvasEl = document.getElementById("guruLiveCanvas");
   if (canvasEl) {
     ctx = canvasEl.getContext("2d");
@@ -493,7 +503,7 @@ export function renderGuruLiveClassroom() {
 
   const countAktif = activeList.filter(s => s.status === "MENGERJAKAN").length;
   const countSelesai = allClassList.filter(s => s.status === "SELESAI").length;
-  const countCurang = activeList.filter(s => Number(s.pindah_tab_count || 0) > 0).length;
+  const countCurang = activeList.filter(s => hasUnackedTabSwitch(s)).length;
 
   const statEl = document.getElementById("liveBoardStats");
   if (statEl) {
@@ -514,8 +524,9 @@ export function renderGuruLiveClassroom() {
   rosterEl.innerHTML = activeList
     .map(s => {
       const vis = getStatusVisual(s);
+      const clickAttr = isReadOnlyDisplay ? "" : `onclick="bukaInspeksiSiswa('${s.id}')"`;
       return `
-      <button onclick="bukaInspeksiSiswa('${s.id}')" class="text-left p-3 rounded-xl border border-slate-200 bg-white hover:border-emerald-500 transition flex items-center justify-between gap-2">
+      <button ${clickAttr} class="text-left p-3 rounded-xl border border-slate-200 bg-white ${isReadOnlyDisplay ? "cursor-default" : "hover:border-emerald-500"} transition flex items-center justify-between gap-2">
         <div class="min-w-0">
           <p class="font-bold text-slate-900 text-xs truncate">${s.nama}</p>
           <p class="text-[11px] text-slate-500 truncate">Kls ${s.kelas} • Soal ${s.soal_aktif || 1}/${s.total_soal || 0}</p>
@@ -527,12 +538,21 @@ export function renderGuruLiveClassroom() {
 }
 
 export function bukaInspeksiSiswa(docId) {
+  if (isReadOnlyDisplay) return;
   const s = liveSessionsCache.find(x => x.id === docId);
   if (!s) return;
   const vis = getStatusVisual(s);
+  const titleEl = document.getElementById("detailModalTitle");
+  const bodyEl = document.getElementById("detailModalBody");
+  const modalEl = document.getElementById("detailModal");
+  if (!titleEl || !bodyEl || !modalEl) return;
 
-  document.getElementById("detailModalTitle").innerText = `Inspeksi Meja: ${s.nama}`;
-  document.getElementById("detailModalBody").innerHTML = `
+  const teguranKe = Number(s.teguran_count || 0);
+  const nextTeguran = teguranKe + 1;
+  const isFinalWarning = nextTeguran >= 3;
+
+  titleEl.innerText = `Inspeksi Meja: ${s.nama}`;
+  bodyEl.innerHTML = `
     <div class="space-y-3 text-sm">
       <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
         <p><b>NISN:</b> ${s.nisn} • <b>Kelas:</b> ${s.kelas}</p>
@@ -540,20 +560,31 @@ export function bukaInspeksiSiswa(docId) {
         <p><b>Progres:</b> ${s.terjawab || 0} terjawab dari ${s.total_soal || 0} soal (Sedang di No. ${s.soal_aktif || 1})</p>
         <p><b>Status:</b> <span class="px-2 py-0.5 rounded text-xs font-bold ${vis.htmlBadge}">${vis.label}</span></p>
         <p><b>Pelanggaran Pindah Tab:</b> <span class="font-bold text-rose-600">${s.pindah_tab_count || 0} kali</span></p>
+        <p><b>Peringatan Diberikan:</b> <span class="font-bold ${teguranKe >= 2 ? "text-rose-600" : "text-amber-700"}">${teguranKe} / 3 kali</span></p>
       </div>
       <div>
         <label for="inputPeringatanSiswa" class="block text-xs font-semibold text-slate-700 mb-1">Pesan Peringatan untuk Siswa</label>
         <input id="inputPeringatanSiswa" type="text" value="Harap fokus mengerjakan ujian dan jangan membuka tab lain!" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500" />
+        ${
+          isFinalWarning
+            ? `<p class="text-[11px] font-bold text-rose-600 mt-1">⚠️ Ini adalah peringatan ke-3. Jika dikirim, siswa akan otomatis dipaksa menyelesaikan ujian.</p>`
+            : `<p class="text-[11px] text-slate-500 mt-1">Setelah teguran ke-${nextTeguran} dikirim, status siswa kembali menjadi Mengerjakan.</p>`
+        }
       </div>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-        <button onclick="kirimPerintahSiswa('${s.id}', 'TEGUR')" class="py-2.5 px-3 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs">📢 Kirim Teguran</button>
-        <button onclick="kirimPerintahSiswa('${s.id}', 'PAKSA_SELESAI')" class="py-2.5 px-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs">⛔ Paksa Selesai Ujian</button>
+        <button onclick="kirimPerintahSiswa('${s.id}', 'TEGUR')" class="py-2.5 px-3 rounded-xl ${isFinalWarning ? "bg-rose-600 hover:bg-rose-700 text-white" : "bg-amber-500 hover:bg-amber-600 text-slate-950"} font-bold text-xs">
+          ${isFinalWarning ? "⛔ Peringatan ke-3 (Paksa Selesai)" : `📢 Kirim Teguran (${nextTeguran}/3)`}
+        </button>
+        <button onclick="kirimPerintahSiswa('${s.id}', 'PAKSA_SELESAI')" class="py-2.5 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs">⛔ Paksa Selesai Sekarang</button>
       </div>
     </div>`;
-  document.getElementById("detailModal").classList.remove("hidden");
+  modalEl.classList.remove("hidden");
 }
 
 export async function kirimPerintahSiswa(docId, tipe) {
+  const s = liveSessionsCache.find(x => x.id === docId);
+  const modalEl = document.getElementById("detailModal");
+
   if (tipe === "TEGUR") {
     const inputEl = document.getElementById("inputPeringatanSiswa");
     let pesan = inputEl ? inputEl.value.trim() : "";
@@ -567,20 +598,40 @@ export async function kirimPerintahSiswa(docId, tipe) {
     }
     if (!pesan.trim()) return showToast("Pesan peringatan tidak boleh kosong.", "warn");
 
+    const nextCount = Number(s?.teguran_count || 0) + 1;
+    const totalTabSaatIni = Number(s?.pindah_tab_count || 0);
+    const cmdId = "CMD_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6);
+
+    if (nextCount >= 3) {
+      await fsUpdateDoc("sesi_ujian_live", docId, {
+        teguran_count: nextCount,
+        pindah_tab_ack: totalTabSaatIni,
+        perintah: "PAKSA_SELESAI",
+        pesan_perintah: `Peringatan ke-3 tercapai: ${pesan.trim()}`,
+        perintah_id: cmdId
+      });
+      if (modalEl) modalEl.classList.add("hidden");
+      showToast("Batas 3x peringatan tercapai! Siswa otomatis dipaksa menyelesaikan ujian.", "warn");
+      return;
+    }
+
     await fsUpdateDoc("sesi_ujian_live", docId, {
+      status: "MENGERJAKAN",
+      teguran_count: nextCount,
+      pindah_tab_ack: totalTabSaatIni,
       perintah: "TEGUR",
-      pesan_perintah: pesan.trim(),
-      perintah_id: "CMD_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6)
+      pesan_perintah: `[Peringatan ${nextCount}/3] ${pesan.trim()}`,
+      perintah_id: cmdId
     });
-    document.getElementById("detailModal").classList.add("hidden");
-    showToast("Teguran terkirim ke perangkat siswa.");
+    if (modalEl) modalEl.classList.add("hidden");
+    showToast(`Teguran ${nextCount}/3 dikirim. Status siswa kembali Mengerjakan.`);
   } else if (tipe === "PAKSA_SELESAI") {
     askConfirm("Yakin ingin memaksa ujian siswa ini selesai dan mengirim jawabannya sekarang?", async () => {
       await fsUpdateDoc("sesi_ujian_live", docId, {
         perintah: "PAKSA_SELESAI",
         perintah_id: "CMD_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6)
       });
-      document.getElementById("detailModal").classList.add("hidden");
+      if (modalEl) modalEl.classList.add("hidden");
       showToast("Perintah paksa selesai dikirim.");
     });
   }
@@ -592,13 +643,11 @@ function drawServerRack(context, x, y, label, isOnline, tickOffset) {
   context.save();
   context.translate(x, y);
 
-  // Bayangan rak
   context.beginPath();
   context.ellipse(0, 16, 28, 12, 0, 0, Math.PI * 2);
   context.fillStyle = "rgba(2, 6, 23, 0.45)";
   context.fill();
 
-  // Badan rak server isometrik
   drawRoundedRect(context, -22, -46, 44, 60, 5);
   context.fillStyle = "#1e293b";
   context.fill();
@@ -606,7 +655,6 @@ function drawServerRack(context, x, y, label, isOnline, tickOffset) {
   context.strokeStyle = isOnline ? "#10b981" : "#ef4444";
   context.stroke();
 
-  // Slot blade server + LED berkedip
   for (let i = 0; i < 4; i++) {
     const sy = -38 + i * 12;
     drawRoundedRect(context, -16, sy, 32, 8, 2);
@@ -625,7 +673,6 @@ function drawServerRack(context, x, y, label, isOnline, tickOffset) {
     context.fill();
   }
 
-  // Label rak
   context.font = "bold 9.5px sans-serif";
   const tw = context.measureText(label).width + 12;
   drawRoundedRect(context, -tw / 2, -64, tw, 15, 7);
@@ -643,9 +690,8 @@ function drawWifiRouterNode(context, x, y) {
   context.save();
   context.translate(x, y);
 
-  // Gelombang WiFi animatif memancar ke atas
   for (let w = 0; w < 3; w++) {
-    const phase = ((adminSimTime * 0.03 + w * 0.33) % 1);
+    const phase = (adminSimTime * 0.03 + w * 0.33) % 1;
     const radius = 10 + phase * 28;
     const alpha = (1 - phase) * 0.75;
     context.beginPath();
@@ -655,7 +701,6 @@ function drawWifiRouterNode(context, x, y) {
     context.stroke();
   }
 
-  // Antena router
   context.strokeStyle = "#cbd5e1";
   context.lineWidth = 2.5;
   context.beginPath();
@@ -665,7 +710,6 @@ function drawWifiRouterNode(context, x, y) {
   context.lineTo(10, -18);
   context.stroke();
 
-  // Bodi router
   drawRoundedRect(context, -18, -6, 36, 14, 4);
   context.fillStyle = "#0f172a";
   context.fill();
@@ -673,7 +717,6 @@ function drawWifiRouterNode(context, x, y) {
   context.lineWidth = 1.5;
   context.stroke();
 
-  // Lampu indikator router
   const pulse = Math.sin(adminSimTime * 0.2) > 0;
   context.beginPath();
   context.arc(-8, 1, 2.2, 0, Math.PI * 2);
@@ -696,7 +739,6 @@ function drawOperatorDeskAndCharacter(context, x, y) {
   context.save();
   context.translate(x, y);
 
-  // Meja Operator IT
   context.beginPath();
   context.moveTo(0, -8);
   context.lineTo(36, 10);
@@ -709,7 +751,6 @@ function drawOperatorDeskAndCharacter(context, x, y) {
   context.lineWidth = 1.5;
   context.stroke();
 
-  // Dual Monitor IT
   drawRoundedRect(context, -22, -20, 20, 14, 2);
   context.fillStyle = "#0f172a";
   context.fill();
@@ -726,7 +767,6 @@ function drawOperatorDeskAndCharacter(context, x, y) {
 
   context.restore();
 
-  // Gerakan Operator IT berjalan antara meja dan rak server
   const dx = itOperatorWalker.targetX - itOperatorWalker.x;
   const dy = itOperatorWalker.targetY - itOperatorWalker.y;
   const dist = Math.hypot(dx, dy);
@@ -803,7 +843,6 @@ function drawNetworkCablesAndPackets(context, nodes) {
     { from: nodes.router, to: nodes.desk, color: "#38bdf8" }
   ];
 
-  // Gambar kabel jaringan
   links.forEach(l => {
     context.beginPath();
     context.moveTo(l.from.x, l.from.y);
@@ -823,7 +862,6 @@ function drawNetworkCablesAndPackets(context, nodes) {
     context.setLineDash([]);
   });
 
-  // Munculkan paket data bercahaya di sepanjang kabel
   if (adminPackets.length < 10 && Math.random() < 0.12) {
     const link = links[Math.floor(Math.random() * links.length)];
     const reverse = Math.random() > 0.5;
@@ -868,14 +906,12 @@ function renderAdminITLoop() {
   adminCtx.scale(dpr, dpr);
   adminSimTime += 1;
 
-  // Latar ruang server gelap
   const grad = adminCtx.createLinearGradient(0, 0, 0, h);
   grad.addColorStop(0, "#020617");
   grad.addColorStop(1, "#0f172a");
   adminCtx.fillStyle = grad;
   adminCtx.fillRect(0, 0, w, h);
 
-  // Lantai ruang IT isometrik
   const cx = w * 0.5;
   const topY = 54;
   const spanX = Math.min(w * 0.43, 340);
@@ -937,7 +973,7 @@ export function startAdminLiveMonitor() {
   if (unsubAdminLive) unsubAdminLive();
   unsubAdminLive = fsListenQuery("sesi_ujian_live", [], rows => {
     const aktif = rows.filter(r => r.status === "MENGERJAKAN").length;
-    const curang = rows.filter(r => Number(r.pindah_tab_count || 0) > 0 && r.status !== "SELESAI").length;
+    const curang = rows.filter(r => hasUnackedTabSwitch(r) && r.status !== "SELESAI").length;
     adminStats.aktif = aktif;
     adminStats.curang = curang;
 
@@ -973,6 +1009,11 @@ export function stopAdminLiveMonitor() {
     cancelAnimationFrame(adminAnimFrameId);
     adminAnimFrameId = null;
   }
+}
+
+export function startPublicMonitor() {
+  startGuruLiveMonitor(true);
+  startAdminLiveMonitor();
 }
 
 export async function tesPingJaringanIT() {
@@ -1019,5 +1060,6 @@ Object.assign(window, {
   kirimPerintahSiswa,
   startAdminLiveMonitor,
   stopAdminLiveMonitor,
+  startPublicMonitor,
   tesPingJaringanIT
 });
