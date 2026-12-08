@@ -77,6 +77,9 @@ async function extractLinesFromPDF(pdf) {
 function parseAikenMIFromLines(lines) {
   const soalList = [];
   let current = null;
+  let lastField = "";
+  let sharedBacaan = null;
+  let collectingSharedBacaan = false;
 
   const pushCurrent = () => {
     if (!current || !current.teks) return;
@@ -91,12 +94,40 @@ function parseAikenMIFromLines(lines) {
     const line = rawLine.trim();
     if (!line) continue;
 
+    // 1. Deteksi header bacaan bersama, misal: "... nomer 1–6!" atau "... nomor 1-6"
+    const matchBacaanRange = line.match(
+      /(?:nomer|nomor|no\.?|soal)\s*(\d{1,3})\s*(?:-|–|—|s\/d|sd|sampai)\s*(\d{1,3})/i
+    );
+    if (matchBacaanRange && !/^\d{1,3}[.)]\s+/.test(line)) {
+      pushCurrent();
+      current = null;
+      lastField = "";
+      sharedBacaan = {
+        start: Number(matchBacaanRange[1]),
+        end: Number(matchBacaanRange[2]),
+        text: line,
+        hasBody: false
+      };
+      collectingSharedBacaan = true;
+      continue;
+    }
+
+    // 2. Deteksi awal nomor soal: "1. Teks soal..."
     const matchSoal = line.match(/^(\d{1,3})[.)]\s+(.+)$/);
     if (matchSoal) {
+      collectingSharedBacaan = false;
       pushCurrent();
+      const noSoal = Number(matchSoal[1]);
+      let bacaanUntukSoal = "";
+      if (sharedBacaan && noSoal >= sharedBacaan.start && noSoal <= sharedBacaan.end) {
+        bacaanUntukSoal = sharedBacaan.text;
+      } else if (sharedBacaan && noSoal > sharedBacaan.end) {
+        sharedBacaan = null;
+      }
+
       current = {
         tipe: "PG",
-        bacaan: "",
+        bacaan: bacaanUntukSoal,
         teks: matchSoal[2].trim(),
         opsi: [],
         kunci: "",
@@ -104,28 +135,47 @@ function parseAikenMIFromLines(lines) {
         penjelasan: "",
         bobot: 10
       };
+      lastField = "teks";
+      continue;
+    }
+
+    // Kumpulkan isi paragraf bacaan bersama sebelum soal dimulai
+    if (collectingSharedBacaan && sharedBacaan) {
+      sharedBacaan.text += (sharedBacaan.hasBody ? " " : "\n") + line;
+      sharedBacaan.hasBody = true;
+      continue;
+    }
+
+    // 3. Jika memakai tag BACAAN: sebelum soal
+    const matchBacaanTag = line.match(/^BACAAN\s*:\s*(.+)$/i);
+    if (matchBacaanTag) {
+      if (current) {
+        current.bacaan = matchBacaanTag[1].trim();
+        lastField = "bacaan";
+      } else {
+        sharedBacaan = { start: 1, end: 999, text: matchBacaanTag[1].trim(), hasBody: true };
+        collectingSharedBacaan = true;
+      }
       continue;
     }
 
     if (!current) continue;
 
+    // 4. Deteksi Opsi A, B, C, D
     const matchOpsi = line.match(/^([A-D])[.)]\s+(.+)$/i);
     if (matchOpsi && (current.tipe === "PG" || current.tipe === "LISTENING")) {
       const idx = matchOpsi[1].toUpperCase().charCodeAt(0) - 65;
       current.opsi[idx] = matchOpsi[2].trim();
+      lastField = "opsi";
       continue;
     }
 
+    // 5. Deteksi Tag TIPE, KUNCI, PEMBAHASAN, PASANGAN
     const matchTipe = line.match(/^TIPE\s*:\s*(.+)$/i);
     if (matchTipe) {
       current.tipe = matchTipe[1].trim().toUpperCase();
       if (current.tipe === "ISIAN") current.opsi = [];
-      continue;
-    }
-
-    const matchBacaan = line.match(/^BACAAN\s*:\s*(.+)$/i);
-    if (matchBacaan) {
-      current.bacaan = matchBacaan[1].trim();
+      lastField = "tipe";
       continue;
     }
 
@@ -136,12 +186,14 @@ function parseAikenMIFromLines(lines) {
         current.tipe === "PG" || current.tipe === "LISTENING"
           ? val.charAt(0).toUpperCase()
           : val;
+      lastField = "kunci";
       continue;
     }
 
     const matchBahasan = line.match(/^PEMBAHASAN\s*:\s*(.+)$/i);
     if (matchBahasan) {
       current.penjelasan = matchBahasan[1].trim();
+      lastField = "penjelasan";
       continue;
     }
 
@@ -154,10 +206,16 @@ function parseAikenMIFromLines(lines) {
           return { kiri, kanan };
         })
         .filter(p => p.kiri && p.kanan);
+      lastField = "pasangan";
       continue;
     }
 
-    if (current.opsi.length === 0 && !current.kunci) {
+    // 6. Sambung baris lanjutan untuk teks soal, pembahasan, atau bacaan
+    if (lastField === "penjelasan") {
+      current.penjelasan += " " + line;
+    } else if (lastField === "bacaan") {
+      current.bacaan += " " + line;
+    } else if (current.opsi.length === 0 && !current.kunci) {
       current.teks += " " + line;
     }
   }
