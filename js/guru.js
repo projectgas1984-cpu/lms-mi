@@ -91,6 +91,23 @@ function parseAikenMIFromLines(lines) {
 
   const pushCurrent = () => {
     if (!current || !current.teks) return;
+    if (current._rawPasangan && current.tipe === "MENJODOHKAN") {
+      current.opsi = current._rawPasangan
+        .split("|")
+        .map(pair => {
+          const [kiri, kanan] = pair.split("=").map(s => (s || "").trim());
+          return { kiri, kanan };
+        })
+        .filter(p => p.kiri && p.kanan);
+      delete current._rawPasangan;
+    }
+    if (current._rawUrutan && current.tipe === "MENGURUTKAN") {
+      current.opsi = current._rawUrutan
+        .split("|")
+        .map(s => s.trim())
+        .filter(Boolean);
+      delete current._rawUrutan;
+    }
     if (current.tipe === "PG" || current.tipe === "LISTENING") {
       while (current.opsi.length < 4) current.opsi.push("");
       if (!current.kunci) current.kunci = "A";
@@ -108,7 +125,7 @@ function parseAikenMIFromLines(lines) {
     const line = rawLine.trim();
     if (!line) continue;
 
-    // 1. Deteksi header bacaan bersama, misal: "... nomer 1–6!" atau "... nomor 1-6"
+    // 1. Deteksi header bacaan bersama
     const matchBacaanRange = line.match(
       /(?:nomer|nomor|no\.?|soal)\s*(\d{1,3})\s*(?:-|–|—|s\/d|sd|sampai)\s*(\d{1,3})/i
     );
@@ -126,7 +143,7 @@ function parseAikenMIFromLines(lines) {
       continue;
     }
 
-    // 2. Deteksi awal nomor soal: "1. Teks soal..."
+    // 2. Deteksi awal nomor soal
     const matchSoal = line.match(/^(\d{1,3})[.)]\s+(.+)$/);
     if (matchSoal) {
       collectingSharedBacaan = false;
@@ -174,7 +191,7 @@ function parseAikenMIFromLines(lines) {
 
     if (!current) continue;
 
-    // 4. Deteksi Opsi A, B, C, D (mendukung PG, LISTENING, PGK_MCMA, dan MENGURUTKAN)
+    // 4. Deteksi Opsi A, B, C, D
     const matchOpsi = line.match(/^([A-D])[.)]\s+(.+)$/i);
     if (matchOpsi && ["PG", "LISTENING", "PGK_MCMA", "MENGURUTKAN"].includes(current.tipe)) {
       const idx = matchOpsi[1].toUpperCase().charCodeAt(0) - 65;
@@ -217,29 +234,24 @@ function parseAikenMIFromLines(lines) {
 
     const matchPasangan = line.match(/^PASANGAN\s*:\s*(.+)$/i);
     if (matchPasangan && current.tipe === "MENJODOHKAN") {
-      current.opsi = matchPasangan[1]
-        .split("|")
-        .map(pair => {
-          const [kiri, kanan] = pair.split("=").map(s => (s || "").trim());
-          return { kiri, kanan };
-        })
-        .filter(p => p.kiri && p.kanan);
+      current._rawPasangan = matchPasangan[1].trim();
       lastField = "pasangan";
       continue;
     }
 
     const matchUrutan = line.match(/^URUTAN\s*:\s*(.+)$/i);
     if (matchUrutan && current.tipe === "MENGURUTKAN") {
-      current.opsi = matchUrutan[1]
-        .split("|")
-        .map(s => s.trim())
-        .filter(Boolean);
+      current._rawUrutan = matchUrutan[1].trim();
       lastField = "urutan";
       continue;
     }
 
-    // 6. Sambung baris lanjutan
-    if (lastField === "penjelasan") {
+    // 6. Sambung baris lanjutan (termasuk PASANGAN & URUTAN multi-baris)
+    if (lastField === "pasangan") {
+      current._rawPasangan += " " + line;
+    } else if (lastField === "urutan") {
+      current._rawUrutan += " " + line;
+    } else if (lastField === "penjelasan") {
       current.penjelasan += " " + line;
     } else if (lastField === "bacaan") {
       current.bacaan += " " + line;
