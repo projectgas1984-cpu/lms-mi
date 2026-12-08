@@ -74,6 +74,14 @@ async function extractLinesFromPDF(pdf) {
   return allLines;
 }
 
+function normalizeMcmaKunci(val) {
+  const letters = String(val || "")
+    .toUpperCase()
+    .match(/[A-D]/g);
+  if (!letters || letters.length === 0) return "A";
+  return [...new Set(letters)].sort().join(",");
+}
+
 function parseAikenMIFromLines(lines) {
   const soalList = [];
   let current = null;
@@ -86,6 +94,12 @@ function parseAikenMIFromLines(lines) {
     if (current.tipe === "PG" || current.tipe === "LISTENING") {
       while (current.opsi.length < 4) current.opsi.push("");
       if (!current.kunci) current.kunci = "A";
+    } else if (current.tipe === "PGK_MCMA") {
+      while (current.opsi.length < 4) current.opsi.push("");
+      current.kunci = normalizeMcmaKunci(current.kunci);
+    } else if (current.tipe === "MENGURUTKAN") {
+      current.opsi = (current.opsi || []).filter(item => String(item).trim() !== "");
+      current.kunci = "";
     }
     soalList.push(current);
   };
@@ -139,14 +153,13 @@ function parseAikenMIFromLines(lines) {
       continue;
     }
 
-    // Kumpulkan isi paragraf bacaan bersama sebelum soal dimulai
     if (collectingSharedBacaan && sharedBacaan) {
       sharedBacaan.text += (sharedBacaan.hasBody ? " " : "\n") + line;
       sharedBacaan.hasBody = true;
       continue;
     }
 
-    // 3. Jika memakai tag BACAAN: sebelum soal
+    // 3. Tag BACAAN:
     const matchBacaanTag = line.match(/^BACAAN\s*:\s*(.+)$/i);
     if (matchBacaanTag) {
       if (current) {
@@ -161,19 +174,21 @@ function parseAikenMIFromLines(lines) {
 
     if (!current) continue;
 
-    // 4. Deteksi Opsi A, B, C, D
+    // 4. Deteksi Opsi A, B, C, D (mendukung PG, LISTENING, PGK_MCMA, dan MENGURUTKAN)
     const matchOpsi = line.match(/^([A-D])[.)]\s+(.+)$/i);
-    if (matchOpsi && (current.tipe === "PG" || current.tipe === "LISTENING")) {
+    if (matchOpsi && ["PG", "LISTENING", "PGK_MCMA", "MENGURUTKAN"].includes(current.tipe)) {
       const idx = matchOpsi[1].toUpperCase().charCodeAt(0) - 65;
       current.opsi[idx] = matchOpsi[2].trim();
       lastField = "opsi";
       continue;
     }
 
-    // 5. Deteksi Tag TIPE, KUNCI, PEMBAHASAN, PASANGAN
+    // 5. Deteksi Tag TIPE, KUNCI, PEMBAHASAN, PASANGAN, URUTAN
     const matchTipe = line.match(/^TIPE\s*:\s*(.+)$/i);
     if (matchTipe) {
-      current.tipe = matchTipe[1].trim().toUpperCase();
+      let t = matchTipe[1].trim().toUpperCase();
+      if (t === "PGK" || t === "MCMA" || t === "PGK MCMA") t = "PGK_MCMA";
+      current.tipe = t;
       if (current.tipe === "ISIAN") current.opsi = [];
       lastField = "tipe";
       continue;
@@ -182,10 +197,13 @@ function parseAikenMIFromLines(lines) {
     const matchKunci = line.match(/^(?:KUNCI|JAWABAN|ANSWER)\s*:\s*(.+)$/i);
     if (matchKunci) {
       const val = matchKunci[1].trim();
-      current.kunci =
-        current.tipe === "PG" || current.tipe === "LISTENING"
-          ? val.charAt(0).toUpperCase()
-          : val;
+      if (current.tipe === "PG" || current.tipe === "LISTENING") {
+        current.kunci = val.charAt(0).toUpperCase();
+      } else if (current.tipe === "PGK_MCMA") {
+        current.kunci = normalizeMcmaKunci(val);
+      } else {
+        current.kunci = val;
+      }
       lastField = "kunci";
       continue;
     }
@@ -210,7 +228,17 @@ function parseAikenMIFromLines(lines) {
       continue;
     }
 
-    // 6. Sambung baris lanjutan untuk teks soal, pembahasan, atau bacaan
+    const matchUrutan = line.match(/^URUTAN\s*:\s*(.+)$/i);
+    if (matchUrutan && current.tipe === "MENGURUTKAN") {
+      current.opsi = matchUrutan[1]
+        .split("|")
+        .map(s => s.trim())
+        .filter(Boolean);
+      lastField = "urutan";
+      continue;
+    }
+
+    // 6. Sambung baris lanjutan
     if (lastField === "penjelasan") {
       current.penjelasan += " " + line;
     } else if (lastField === "bacaan") {
@@ -613,6 +641,23 @@ export function updateDraftOpsi(idx, oIdx, val) {
   if (draftSoal[idx] && draftSoal[idx].opsi) draftSoal[idx].opsi[oIdx] = val;
 }
 
+export function toggleDraftKunciMCMA(idx, letter) {
+  if (!draftSoal[idx]) return;
+  const currentSet = new Set(
+    String(draftSoal[idx].kunci || "")
+      .toUpperCase()
+      .split(",")
+      .map(x => x.trim())
+      .filter(x => ["A", "B", "C", "D"].includes(x))
+  );
+  if (currentSet.has(letter)) {
+    currentSet.delete(letter);
+  } else {
+    currentSet.add(letter);
+  }
+  draftSoal[idx].kunci = [...currentSet].sort().join(",");
+}
+
 export function updateDraftPair(idx, pIdx, side, val) {
   if (draftSoal[idx] && draftSoal[idx].opsi && draftSoal[idx].opsi[pIdx]) {
     draftSoal[idx].opsi[pIdx][side] = val;
@@ -622,6 +667,26 @@ export function updateDraftPair(idx, pIdx, side, val) {
 export function addDraftPair(idx) {
   if (draftSoal[idx]) {
     draftSoal[idx].opsi.push({ kiri: "", kanan: "" });
+    renderDraftSoal();
+  }
+}
+
+export function updateDraftUrutan(idx, uIdx, val) {
+  if (draftSoal[idx] && Array.isArray(draftSoal[idx].opsi)) {
+    draftSoal[idx].opsi[uIdx] = val;
+  }
+}
+
+export function addDraftUrutan(idx) {
+  if (draftSoal[idx] && Array.isArray(draftSoal[idx].opsi)) {
+    draftSoal[idx].opsi.push("");
+    renderDraftSoal();
+  }
+}
+
+export function removeDraftUrutan(idx, uIdx) {
+  if (draftSoal[idx] && Array.isArray(draftSoal[idx].opsi) && draftSoal[idx].opsi.length > 2) {
+    draftSoal[idx].opsi.splice(uIdx, 1);
     renderDraftSoal();
   }
 }
@@ -640,16 +705,95 @@ function renderDraftSoal() {
   if (countLbl) countLbl.innerText = `Draft: ${draftSoal.length} Soal siap disimpan`;
 
   box.innerHTML = draftSoal
-    .map(
-      (s, idx) => `
+    .map((s, idx) => {
+      const mcmaKunciSet = new Set(
+        String(s.kunci || "")
+          .toUpperCase()
+          .split(",")
+          .map(x => x.trim())
+      );
+
+      let jawabanEditorHTML = "";
+      if (s.tipe === "PG" || s.tipe === "LISTENING") {
+        jawabanEditorHTML = `
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            ${["A", "B", "C", "D"]
+              .map(
+                (h, oIdx) =>
+                  `<input type="text" value="${(s.opsi && s.opsi[oIdx]) || ""}" oninput="updateDraftOpsi(${idx}, ${oIdx}, this.value)" placeholder="Opsi ${h}" class="px-3 py-2 rounded-lg border text-sm bg-white" />`
+              )
+              .join("")}
+          </div>
+          <div class="flex items-center gap-2">
+            <span class="text-xs font-semibold">Kunci Jawaban:</span>
+            <select onchange="updateDraft(${idx}, 'kunci', this.value)" class="px-3 py-1.5 rounded-lg border text-xs font-bold bg-white">
+              ${["A", "B", "C", "D"].map(h => `<option value="${h}" ${s.kunci === h ? "selected" : ""}>${h}</option>`).join("")}
+            </select>
+          </div>`;
+      } else if (s.tipe === "PGK_MCMA") {
+        jawabanEditorHTML = `
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            ${["A", "B", "C", "D"]
+              .map(
+                (h, oIdx) =>
+                  `<input type="text" value="${(s.opsi && s.opsi[oIdx]) || ""}" oninput="updateDraftOpsi(${idx}, ${oIdx}, this.value)" placeholder="Opsi ${h}" class="px-3 py-2 rounded-lg border text-sm bg-white" />`
+              )
+              .join("")}
+          </div>
+          <div class="flex flex-wrap items-center gap-3">
+            <span class="text-xs font-semibold text-slate-700">Kunci Jawaban Benar (Pilih lebih dari 1):</span>
+            ${["A", "B", "C", "D"]
+              .map(
+                h => `
+                <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-xs font-bold cursor-pointer">
+                  <input type="checkbox" ${mcmaKunciSet.has(h) ? "checked" : ""} onchange="toggleDraftKunciMCMA(${idx}, '${h}')" class="accent-emerald-700" />
+                  <span>${h}</span>
+                </label>`
+              )
+              .join("")}
+          </div>`;
+      } else if (s.tipe === "MENJODOHKAN") {
+        jawabanEditorHTML = `
+          <div class="space-y-2">
+            ${(s.opsi || [])
+              .map(
+                (p, pIdx) =>
+                  `<div class="grid grid-cols-2 gap-2"><input type="text" value="${p.kiri}" oninput="updateDraftPair(${idx}, ${pIdx}, 'kiri', this.value)" placeholder="Sisi Kiri" class="px-2 py-1.5 rounded-lg border text-xs bg-white" /><input type="text" value="${p.kanan}" oninput="updateDraftPair(${idx}, ${pIdx}, 'kanan', this.value)" placeholder="Pasangan Kanan" class="px-2 py-1.5 rounded-lg border text-xs bg-white" /></div>`
+              )
+              .join("")}
+            <button onclick="addDraftPair(${idx})" class="text-xs text-emerald-700 font-semibold">+ Tambah Pasangan</button>
+          </div>`;
+      } else if (s.tipe === "MENGURUTKAN") {
+        jawabanEditorHTML = `
+          <div class="space-y-2">
+            <p class="text-[11px] font-semibold text-emerald-800">Susun item di bawah sesuai URUTAN YANG BENAR (dari #1 ke terakhir). Di layar siswa akan diacak otomatis:</p>
+            ${(s.opsi || [])
+              .map(
+                (item, uIdx) => `
+                <div class="flex items-center gap-2">
+                  <span class="w-7 h-7 rounded-lg bg-slate-900 text-white text-xs font-bold flex items-center justify-center shrink-0">${uIdx + 1}</span>
+                  <input type="text" value="${item || ""}" oninput="updateDraftUrutan(${idx}, ${uIdx}, this.value)" placeholder="Langkah / item urutan ke-${uIdx + 1}" class="flex-1 px-3 py-1.5 rounded-lg border text-xs bg-white" />
+                  ${(s.opsi || []).length > 2 ? `<button onclick="removeDraftUrutan(${idx}, ${uIdx})" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-600 text-xs font-bold">✕</button>` : ""}
+                </div>`
+              )
+              .join("")}
+            <button onclick="addDraftUrutan(${idx})" class="text-xs text-emerald-700 font-semibold">+ Tambah Item Urutan</button>
+          </div>`;
+      } else {
+        jawabanEditorHTML = `<p class="text-xs text-slate-500">Soal Isian/Esai akan dikoreksi manual di menu Rekap Nilai.</p>`;
+      }
+
+      return `
     <div class="p-4 rounded-xl border border-slate-200 bg-slate-50/40 space-y-3">
       <div class="flex flex-wrap justify-between items-center gap-2">
         <div class="flex items-center gap-2">
           <span class="font-bold text-slate-900">Soal #${idx + 1}</span>
           <select onchange="ubahTipeDraft(${idx}, this.value)" class="px-2.5 py-1 rounded-lg border text-xs font-semibold bg-white">
             <option value="PG" ${s.tipe === "PG" ? "selected" : ""}>PG (Pilihan Ganda)</option>
-            <option value="ISIAN" ${s.tipe === "ISIAN" ? "selected" : ""}>ISIAN / Esai</option>
+            <option value="PGK_MCMA" ${s.tipe === "PGK_MCMA" ? "selected" : ""}>PGK MCMA (Multi Jawaban)</option>
             <option value="MENJODOHKAN" ${s.tipe === "MENJODOHKAN" ? "selected" : ""}>MENJODOHKAN</option>
+            <option value="MENGURUTKAN" ${s.tipe === "MENGURUTKAN" ? "selected" : ""}>MENGURUTKAN</option>
+            <option value="ISIAN" ${s.tipe === "ISIAN" ? "selected" : ""}>ISIAN / Esai</option>
             <option value="LISTENING" ${s.tipe === "LISTENING" ? "selected" : ""}>LISTENING (Audio MP3)</option>
           </select>
         </div>
@@ -673,39 +817,10 @@ function renderDraftSoal() {
         ${s.mediaUrl ? `<span class="text-xs text-emerald-700 font-semibold">✓ Media terpasang</span>` : ""}
       </div>
       ${s.mediaUrl && s.tipe !== "LISTENING" ? `<img src="${fixDriveUrl(s.mediaUrl)}" class="max-h-32 rounded-lg border" />` : ""}
-      ${
-        s.tipe === "PG" || s.tipe === "LISTENING"
-          ? `
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          ${["A", "B", "C", "D"]
-            .map(
-              (h, oIdx) =>
-                `<input type="text" value="${(s.opsi && s.opsi[oIdx]) || ""}" oninput="updateDraftOpsi(${idx}, ${oIdx}, this.value)" placeholder="Opsi ${h}" class="px-3 py-2 rounded-lg border text-sm bg-white" />`
-            )
-            .join("")}
-        </div>
-        <div class="flex items-center gap-2">
-          <span class="text-xs font-semibold">Kunci Jawaban:</span>
-          <select onchange="updateDraft(${idx}, 'kunci', this.value)" class="px-3 py-1.5 rounded-lg border text-xs font-bold bg-white">
-            ${["A", "B", "C", "D"].map(h => `<option value="${h}" ${s.kunci === h ? "selected" : ""}>${h}</option>`).join("")}
-          </select>
-        </div>`
-          : s.tipe === "MENJODOHKAN"
-          ? `
-        <div class="space-y-2">
-          ${(s.opsi || [])
-            .map(
-              (p, pIdx) =>
-                `<div class="grid grid-cols-2 gap-2"><input type="text" value="${p.kiri}" oninput="updateDraftPair(${idx}, ${pIdx}, 'kiri', this.value)" placeholder="Sisi Kiri" class="px-2 py-1.5 rounded-lg border text-xs bg-white" /><input type="text" value="${p.kanan}" oninput="updateDraftPair(${idx}, ${pIdx}, 'kanan', this.value)" placeholder="Pasangan Kanan" class="px-2 py-1.5 rounded-lg border text-xs bg-white" /></div>`
-            )
-            .join("")}
-          <button onclick="addDraftPair(${idx})" class="text-xs text-emerald-700 font-semibold">+ Tambah Pasangan</button>
-        </div>`
-          : `<p class="text-xs text-slate-500">Soal Isian/Esai akan dikoreksi manual di menu Rekap Nilai.</p>`
-      }
+      ${jawabanEditorHTML}
       <input type="text" value="${s.penjelasan || ""}" oninput="updateDraft(${idx}, 'penjelasan', this.value)" placeholder="Penjelasan / Pembahasan Jawaban (Opsional)" class="w-full px-3 py-2 rounded-lg border border-dashed text-xs bg-white" />
-    </div>`
-    )
+    </div>`;
+    })
     .join("");
 }
 
@@ -714,13 +829,21 @@ export function ubahTipeDraft(idx, tipe) {
   if (tipe === "PG" || tipe === "LISTENING") {
     draftSoal[idx].opsi = ["", "", "", ""];
     draftSoal[idx].kunci = "A";
+  } else if (tipe === "PGK_MCMA") {
+    draftSoal[idx].opsi = ["", "", "", ""];
+    draftSoal[idx].kunci = "A,B";
   } else if (tipe === "MENJODOHKAN") {
     draftSoal[idx].opsi = [
       { kiri: "", kanan: "" },
       { kiri: "", kanan: "" }
     ];
+    draftSoal[idx].kunci = "";
+  } else if (tipe === "MENGURUTKAN") {
+    draftSoal[idx].opsi = ["", "", ""];
+    draftSoal[idx].kunci = "";
   } else {
     draftSoal[idx].opsi = [];
+    draftSoal[idx].kunci = "";
   }
   renderDraftSoal();
 }
@@ -885,7 +1008,17 @@ export async function simpanSemuaSoal() {
   if (!judul) return showToast("Judul ujian wajib diisi.", "error");
   if (draftSoal.length === 0) return showToast("Minimal harus ada 1 soal.", "error");
   for (let i = 0; i < draftSoal.length; i++) {
-    if (!draftSoal[i].teks.trim()) return showToast(`Pertanyaan Soal #${i + 1} masih kosong.`, "error");
+    const s = draftSoal[i];
+    if (!s.teks.trim()) return showToast(`Pertanyaan Soal #${i + 1} masih kosong.`, "error");
+    if (s.tipe === "PGK_MCMA" && !String(s.kunci || "").trim()) {
+      return showToast(`Pilih minimal 1 kunci jawaban benar pada Soal #${i + 1} (PGK MCMA).`, "error");
+    }
+    if (s.tipe === "MENGURUTKAN") {
+      const validItems = (s.opsi || []).filter(x => String(x).trim() !== "");
+      if (validItems.length < 2) {
+        return showToast(`Soal Mengurutkan #${i + 1} minimal harus memiliki 2 item.`, "error");
+      }
+    }
   }
 
   const cleanSoal = draftSoal.map(s => ({
@@ -893,7 +1026,10 @@ export async function simpanSemuaSoal() {
     bacaan: s.bacaan || "",
     teks: s.teks || "",
     mediaUrl: s.mediaUrl || "",
-    opsi: s.opsi || [],
+    opsi:
+      s.tipe === "MENGURUTKAN"
+        ? (s.opsi || []).map(x => String(x).trim()).filter(Boolean)
+        : s.opsi || [],
     kunci: String(s.kunci || "").trim(),
     bobot: Number(s.bobot || 10),
     penjelasan: s.penjelasan || ""
@@ -1297,8 +1433,12 @@ Object.assign(window, {
   tambahSoalManual,
   updateDraft,
   updateDraftOpsi,
+  toggleDraftKunciMCMA,
   updateDraftPair,
   addDraftPair,
+  updateDraftUrutan,
+  addDraftUrutan,
+  removeDraftUrutan,
   removeDraftSoal,
   ubahTipeDraft,
   terapkanBacaan,
