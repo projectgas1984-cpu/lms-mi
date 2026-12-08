@@ -49,6 +49,123 @@ async function ensureCropperJs() {
   await loadScriptOnce(CROPPER_JS);
 }
 
+async function extractLinesFromPDF(pdf) {
+  const allLines = [];
+  for (let p = 1; p <= pdf.numPages; p++) {
+    const page = await pdf.getPage(p);
+    const content = await page.getTextContent();
+    const rowsMap = new Map();
+
+    for (const item of content.items) {
+      const str = item.str;
+      if (!str || !str.trim()) continue;
+      const y = Math.round(item.transform[5] / 3) * 3;
+      if (!rowsMap.has(y)) rowsMap.set(y, []);
+      rowsMap.get(y).push({ x: item.transform[4], text: str });
+    }
+
+    const sortedYs = [...rowsMap.keys()].sort((a, b) => b - a);
+    for (const y of sortedYs) {
+      const rowItems = rowsMap.get(y).sort((a, b) => a.x - b.x);
+      const lineText = rowItems.map(i => i.text).join(" ").replace(/\s+/g, " ").trim();
+      if (lineText) allLines.push(lineText);
+    }
+  }
+  return allLines;
+}
+
+function parseAikenMIFromLines(lines) {
+  const soalList = [];
+  let current = null;
+
+  const pushCurrent = () => {
+    if (!current || !current.teks) return;
+    if (current.tipe === "PG" || current.tipe === "LISTENING") {
+      while (current.opsi.length < 4) current.opsi.push("");
+      if (!current.kunci) current.kunci = "A";
+    }
+    soalList.push(current);
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    const matchSoal = line.match(/^(\d{1,3})[.)]\s+(.+)$/);
+    if (matchSoal) {
+      pushCurrent();
+      current = {
+        tipe: "PG",
+        bacaan: "",
+        teks: matchSoal[2].trim(),
+        opsi: [],
+        kunci: "",
+        mediaUrl: "",
+        penjelasan: "",
+        bobot: 10
+      };
+      continue;
+    }
+
+    if (!current) continue;
+
+    const matchOpsi = line.match(/^([A-D])[.)]\s+(.+)$/i);
+    if (matchOpsi && (current.tipe === "PG" || current.tipe === "LISTENING")) {
+      const idx = matchOpsi[1].toUpperCase().charCodeAt(0) - 65;
+      current.opsi[idx] = matchOpsi[2].trim();
+      continue;
+    }
+
+    const matchTipe = line.match(/^TIPE\s*:\s*(.+)$/i);
+    if (matchTipe) {
+      current.tipe = matchTipe[1].trim().toUpperCase();
+      if (current.tipe === "ISIAN") current.opsi = [];
+      continue;
+    }
+
+    const matchBacaan = line.match(/^BACAAN\s*:\s*(.+)$/i);
+    if (matchBacaan) {
+      current.bacaan = matchBacaan[1].trim();
+      continue;
+    }
+
+    const matchKunci = line.match(/^(?:KUNCI|JAWABAN|ANSWER)\s*:\s*(.+)$/i);
+    if (matchKunci) {
+      const val = matchKunci[1].trim();
+      current.kunci =
+        current.tipe === "PG" || current.tipe === "LISTENING"
+          ? val.charAt(0).toUpperCase()
+          : val;
+      continue;
+    }
+
+    const matchBahasan = line.match(/^PEMBAHASAN\s*:\s*(.+)$/i);
+    if (matchBahasan) {
+      current.penjelasan = matchBahasan[1].trim();
+      continue;
+    }
+
+    const matchPasangan = line.match(/^PASANGAN\s*:\s*(.+)$/i);
+    if (matchPasangan && current.tipe === "MENJODOHKAN") {
+      current.opsi = matchPasangan[1]
+        .split("|")
+        .map(pair => {
+          const [kiri, kanan] = pair.split("=").map(s => (s || "").trim());
+          return { kiri, kanan };
+        })
+        .filter(p => p.kiri && p.kanan);
+      continue;
+    }
+
+    if (current.opsi.length === 0 && !current.kunci) {
+      current.teks += " " + line;
+    }
+  }
+
+  pushCurrent();
+  return soalList;
+}
+
 export function switchGuruTab(tab) {
   ["BERANDA", "BUAT", "BANK", "MATERI", "NILAI", "PERINGKAT", "LIVE"].forEach(t => {
     const cap = t.charAt(0) + t.slice(1).toLowerCase();
@@ -183,7 +300,6 @@ export async function loadGuruDashboard(targetTab = "BERANDA") {
       window.motionAnimate(".guru-kpi", { opacity: [0, 1], y: [8, 0] }, { duration: 0.25 });
     }
 
-    // Kotak Perlu Tindakan Segera (Actionable Inbox)
     const inboxEl = document.getElementById("guruActionInbox");
     if (inboxEl) {
       inboxEl.innerHTML =
@@ -259,7 +375,7 @@ export async function prosesGenerateSoalAI() {
   const jumlah = document.getElementById("aiJumlah").value;
   const tipe = document.getElementById("aiTipe").value;
   const level = document.getElementById("aiLevel").value;
-  const kisiKisi = document.getElementById("aiKisiText").value.trim();
+  let kisiKisi = document.getElementById("aiKisiText").value.trim();
   const file = document.getElementById("aiKisiFile").files[0];
 
   if (!kisiKisi && !file) {
@@ -272,19 +388,41 @@ export async function prosesGenerateSoalAI() {
   try {
     let base64 = "";
     if (file) {
-      if (file.type === "application/pdf") {
+      const fName = (file.name || "").toLowerCase();
+      const isPdf = file.type === "application/pdf" || fName.endsWith(".pdf");
+      const isText = file.type.startsWith("text/") || fName.endsWith(".txt") || fName.endsWith(".csv");
+      const isImage = file.type.startsWith("image/") || /\.(jpg|jpeg|png|webp)$/i.test(fName);
+
+      if (isPdf) {
         await ensurePdfJs();
         const buf = await file.arrayBuffer();
         const pdf = await window.pdfjsLib.getDocument({ data: buf }).promise;
-        const page = await pdf.getPage(1);
-        const viewport = page.getViewport({ scale: 1.6 });
-        const canvas = document.createElement("canvas");
-        canvas.width = viewport.width;
-        canvas.height = viewport.height;
-        await page.render({ canvasContext: canvas.getContext("2d"), viewport }).promise;
-        base64 = canvas.toDataURL("image/jpeg", 0.85);
-      } else {
+        const lines = await extractLinesFromPDF(pdf);
+        const extractedText = lines.join("\n").trim();
+
+        if (extractedText.length >= 20) {
+          kisiKisi = (kisiKisi ? kisiKisi + "\n\n" : "") + extractedText.slice(0, 12000);
+        } else {
+          const page = await pdf.getPage(1);
+          const viewport = page.getViewport({ scale: 1.6 });
+          const canvas = document.createElement("canvas");
+          canvas.width = viewport.width;
+          canvas.height = viewport.height;
+          await page.render({ canvasContext: canvas.getContext("2d"), viewport }).promise;
+          base64 = canvas.toDataURL("image/jpeg", 0.85);
+        }
+      } else if (isText) {
+        const textContent = (await file.text()).trim();
+        if (!textContent) {
+          hideLoading();
+          return showToast("File teks kisi-kisi kosong.", "error");
+        }
+        kisiKisi = (kisiKisi ? kisiKisi + "\n\n" : "") + textContent.slice(0, 12000);
+      } else if (isImage) {
         base64 = await compressImageFile(file, 1400, 0.85);
+      } else {
+        hideLoading();
+        return showToast("Format file belum didukung. Simpan kisi-kisi sebagai PDF, TXT, atau Gambar (JPG/PNG).", "error");
       }
     }
 
@@ -314,12 +452,27 @@ export async function handleScanLKS(e) {
   const file = e.target.files[0];
   if (!file) return;
 
-  if (file.type === "application/pdf") {
-    showLoading("Menyiapkan pembaca PDF...");
+  const fName = (file.name || "").toLowerCase();
+  const isPdf = file.type === "application/pdf" || fName.endsWith(".pdf");
+
+  if (isPdf) {
+    showLoading("Membaca teks PDF...");
     try {
       await ensurePdfJs();
       const buf = await file.arrayBuffer();
       const pdf = await window.pdfjsLib.getDocument({ data: buf }).promise;
+      const lines = await extractLinesFromPDF(pdf);
+      const parsedAiken = parseAikenMIFromLines(lines);
+
+      if (parsedAiken.length > 0) {
+        draftSoal = [...draftSoal, ...parsedAiken];
+        renderDraftSoal();
+        hideLoading();
+        e.target.value = "";
+        showToast(`Berhasil membaca ${parsedAiken.length} soal langsung dari teks PDF!`);
+        return;
+      }
+
       const total = pdf.numPages;
       let totalAdded = 0;
 
@@ -354,7 +507,11 @@ export async function handleScanLKS(e) {
     return;
   }
 
-  if (!file.type.startsWith("image/")) return showToast("Hanya file gambar atau PDF yang diizinkan.", "error");
+  if (!file.type.startsWith("image/")) {
+    e.target.value = "";
+    return showToast("Hanya file gambar atau PDF yang diizinkan.", "error");
+  }
+
   showLoading("Mengompres & memindai soal LKS...");
   try {
     const imgBase64 = await compressImageFile(file, 1400, 0.85);
