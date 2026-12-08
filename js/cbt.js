@@ -50,7 +50,8 @@ function saveLocalCbtState() {
     cbtSecondsLeft,
     soalOrder: activeSoalList.map(s => ({
       origIdx: s._origIdx,
-      shuffledOpsi: s._shuffledOpsi || null
+      shuffledOpsi: s._shuffledOpsi || null,
+      shuffledUrutan: s._shuffledUrutan || null
     })),
     updatedAt: Date.now()
   };
@@ -127,6 +128,9 @@ function countTerjawab() {
     if (s.tipe === "MENJODOHKAN") {
       return ans && typeof ans === "object" && Object.keys(ans).length > 0;
     }
+    if (s.tipe === "PGK_MCMA" || s.tipe === "MENGURUTKAN") {
+      return Array.isArray(ans) && ans.length > 0;
+    }
     return ans !== undefined && String(ans).trim() !== "";
   }).length;
 }
@@ -147,8 +151,6 @@ async function initLiveSession() {
       "sesi_ujian_live",
       docId,
       {
-        teguran_count: 0,
-        pindah_tab_ack: 0,
         nisn: String(user.nisn),
         nama: user.nama,
         kelas: String(user.kelas),
@@ -160,6 +162,8 @@ async function initLiveSession() {
         total_soal: activeSoalList.length,
         ragu_count: countRagu(),
         pindah_tab_count: pindahTabCount,
+        pindah_tab_ack: 0,
+        teguran_count: 0,
         status: "MENGERJAKAN",
         perintah: "",
         pesan_perintah: "",
@@ -326,6 +330,7 @@ export async function mulaiUjian(idUjian, butuhToken, isResume = false) {
         const s = rawSoal[ord.origIdx] || rawSoal[0];
         const item = { ...s, _origIdx: ord.origIdx };
         if (ord.shuffledOpsi) item._shuffledOpsi = ord.shuffledOpsi;
+        if (ord.shuffledUrutan) item._shuffledUrutan = ord.shuffledUrutan;
         return item;
       });
     } else {
@@ -333,7 +338,7 @@ export async function mulaiUjian(idUjian, butuhToken, isResume = false) {
         const item = { ...s, _origIdx: idx };
         if (
           ujianDoc.acak_opsi &&
-          (s.tipe === "PG" || s.tipe === "LISTENING") &&
+          (s.tipe === "PG" || s.tipe === "LISTENING" || s.tipe === "PGK_MCMA") &&
           Array.isArray(s.opsi) &&
           s.opsi.length === 4
         ) {
@@ -344,6 +349,9 @@ export async function mulaiUjian(idUjian, butuhToken, isResume = false) {
             origKey: entry.origKey,
             text: entry.text
           }));
+        }
+        if (s.tipe === "MENGURUTKAN" && Array.isArray(s.opsi)) {
+          item._shuffledUrutan = shuffleArray(s.opsi);
         }
         return item;
       });
@@ -460,7 +468,8 @@ function renderCBTSoal() {
   if (!s) return;
 
   document.getElementById("cbtNomorLabel").innerText = `Soal No. ${currentIdx + 1} dari ${activeSoalList.length}`;
-  document.getElementById("cbtTipeBadge").innerText = s.tipe || "PG";
+  document.getElementById("cbtTipeBadge").innerText =
+    s.tipe === "PGK_MCMA" ? "PGK (Multi Jawaban)" : s.tipe || "PG";
 
   const bacaanBox = document.getElementById("cbtBacaanBox");
   if (s.bacaan && s.bacaan.trim()) {
@@ -513,6 +522,35 @@ function renderCBTSoal() {
         </button>`;
       })
       .join("");
+  } else if (s.tipe === "PGK_MCMA") {
+    const letters = ["A", "B", "C", "D"];
+    const items = s._shuffledOpsi
+      ? s._shuffledOpsi
+      : (s.opsi || []).map((text, idx) => ({
+          displayKey: letters[idx],
+          origKey: letters[idx],
+          text
+        }));
+    const selectedArr = Array.isArray(savedAns) ? savedAns : [];
+
+    opsiBox.innerHTML = `
+      <p class="text-xs font-semibold text-emerald-700 mb-1">✓ Pilih lebih dari satu jawaban yang benar:</p>
+      ${items
+        .map(item => {
+          const isSelected = selectedArr.includes(item.origKey);
+          return `
+          <button onclick="toggleJawabMCMA(${s._origIdx}, '${item.origKey}')" class="w-full text-left p-3.5 rounded-xl border transition flex items-start gap-3 ${
+            isSelected
+              ? "border-emerald-600 bg-emerald-50 text-emerald-950 font-semibold ring-2 ring-emerald-500/30"
+              : "border-slate-200 hover:bg-slate-50 text-slate-800"
+          }">
+            <span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs font-bold shrink-0 ${
+              isSelected ? "bg-emerald-700 text-white" : "bg-slate-100 text-slate-700"
+            }">${isSelected ? "☑" : "☐"} ${item.displayKey}</span>
+            <span class="text-sm sm:text-base pt-0.5">${formatTextRTL(item.text)}</span>
+          </button>`;
+        })
+        .join("")}`;
   } else if (s.tipe === "ISIAN") {
     opsiBox.innerHTML = `
       <textarea rows="4" oninput="jawabIsian(${s._origIdx}, this.value)" placeholder="Ketik jawaban Anda di sini..." class="w-full p-3.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600">${savedAns || ""}</textarea>`;
@@ -535,6 +573,36 @@ function renderCBTSoal() {
       </div>`
       )
       .join("");
+  } else if (s.tipe === "MENGURUTKAN") {
+    const currentList = Array.isArray(savedAns)
+      ? savedAns
+      : s._shuffledUrutan || (Array.isArray(s.opsi) ? s.opsi : []);
+    const isConfirmed = Array.isArray(savedAns) && savedAns.length > 0;
+
+    opsiBox.innerHTML = `
+      <div class="space-y-2">
+        <p class="text-xs font-semibold text-emerald-700">⇅ Susun urutan yang benar menggunakan tombol naik (↑) atau turun (↓):</p>
+        ${currentList
+          .map(
+            (itemText, uIdx) => `
+            <div class="p-3 rounded-xl border ${isConfirmed ? "border-emerald-300 bg-emerald-50/40" : "border-slate-200 bg-slate-50/60"} flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <span class="w-7 h-7 rounded-lg bg-slate-900 text-white text-xs font-bold flex items-center justify-center shrink-0">${uIdx + 1}</span>
+                <span class="text-sm text-slate-800 font-medium">${formatTextRTL(itemText)}</span>
+              </div>
+              <div class="flex items-center gap-1 shrink-0">
+                <button onclick="geserUrutan(${s._origIdx}, ${uIdx}, -1)" ${uIdx === 0 ? "disabled" : ""} class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40 text-xs font-bold">↑</button>
+                <button onclick="geserUrutan(${s._origIdx}, ${uIdx}, 1)" ${uIdx === currentList.length - 1 ? "disabled" : ""} class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40 text-xs font-bold">↓</button>
+              </div>
+            </div>`
+          )
+          .join("")}
+        ${
+          !isConfirmed
+            ? `<button onclick="konfirmasiUrutan(${s._origIdx})" class="mt-1 px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold">✓ Tandai Urutan Ini Sudah Benar</button>`
+            : `<p class="text-[11px] font-semibold text-emerald-700">✓ Urutan jawaban sudah tersimpan.</p>`
+        }
+      </div>`;
   }
 
   document.getElementById("btnPrevSoal").disabled = currentIdx === 0;
@@ -547,10 +615,15 @@ function renderPetaSoal() {
   grid.innerHTML = activeSoalList
     .map((s, idx) => {
       const ans = jawabanMap[s._origIdx];
-      const hasAns =
-        s.tipe === "MENJODOHKAN"
-          ? ans && typeof ans === "object" && Object.keys(ans).length > 0
-          : ans !== undefined && String(ans).trim() !== "";
+      let hasAns = false;
+      if (s.tipe === "MENJODOHKAN") {
+        hasAns = ans && typeof ans === "object" && Object.keys(ans).length > 0;
+      } else if (s.tipe === "PGK_MCMA" || s.tipe === "MENGURUTKAN") {
+        hasAns = Array.isArray(ans) && ans.length > 0;
+      } else {
+        hasAns = ans !== undefined && String(ans).trim() !== "";
+      }
+
       const isRagu = Boolean(raguMap[s._origIdx]);
       const isActive = idx === currentIdx;
 
@@ -573,6 +646,19 @@ export function jawabPG(origIdx, origKey) {
   syncLiveTelemetry("MENGERJAKAN");
 }
 
+export function toggleJawabMCMA(origIdx, origKey) {
+  const current = Array.isArray(jawabanMap[origIdx]) ? [...jawabanMap[origIdx]] : [];
+  const pos = current.indexOf(origKey);
+  if (pos >= 0) current.splice(pos, 1);
+  else current.push(origKey);
+
+  jawabanMap[origIdx] = current.sort();
+  saveLocalCbtState();
+  renderCBTSoal();
+  renderPetaSoal();
+  syncLiveTelemetry("MENGERJAKAN");
+}
+
 export function jawabIsian(origIdx, val) {
   jawabanMap[origIdx] = val;
   saveLocalCbtState();
@@ -585,6 +671,33 @@ export function jawabJodoh(origIdx, pIdx, val) {
   }
   jawabanMap[origIdx][pIdx] = val;
   saveLocalCbtState();
+  renderPetaSoal();
+  syncLiveTelemetry("MENGERJAKAN");
+}
+
+export function geserUrutan(origIdx, uIdx, delta) {
+  const s = activeSoalList.find(x => x._origIdx === origIdx);
+  if (!s) return;
+  const baseList = Array.isArray(jawabanMap[origIdx])
+    ? [...jawabanMap[origIdx]]
+    : [...(s._shuffledUrutan || s.opsi || [])];
+  const targetIdx = uIdx + delta;
+  if (targetIdx < 0 || targetIdx >= baseList.length) return;
+
+  [baseList[uIdx], baseList[targetIdx]] = [baseList[targetIdx], baseList[uIdx]];
+  jawabanMap[origIdx] = baseList;
+  saveLocalCbtState();
+  renderCBTSoal();
+  renderPetaSoal();
+  syncLiveTelemetry("MENGERJAKAN");
+}
+
+export function konfirmasiUrutan(origIdx) {
+  const s = activeSoalList.find(x => x._origIdx === origIdx);
+  if (!s) return;
+  jawabanMap[origIdx] = [...(s._shuffledUrutan || s.opsi || [])];
+  saveLocalCbtState();
+  renderCBTSoal();
   renderPetaSoal();
   syncLiveTelemetry("MENGERJAKAN");
 }
@@ -634,7 +747,10 @@ export function confirmKeluarCBT() {
 
 export function konfirmasiSelesaiUjian() {
   if (isNetworkOffline || !navigator.onLine) {
-    return showToast("Tidak dapat mengirim jawaban saat offline. Jawaban tersimpan aman di perangkat—tunggu jaringan kembali.", "error");
+    return showToast(
+      "Tidak dapat mengirim jawaban saat offline. Jawaban tersimpan aman di perangkat—tunggu jaringan kembali.",
+      "error"
+    );
   }
   const terjawab = countTerjawab();
   const total = activeSoalList.length;
@@ -661,11 +777,33 @@ async function submitUjian(isAuto = false) {
     const ans = jawabanMap[s._origIdx];
     let isBenar = false;
     let displayAns = ans !== undefined ? ans : "";
+    let displayKunci = s.kunci || "";
 
     if (s.tipe === "PG" || s.tipe === "LISTENING") {
       autoTotal += 1;
       isBenar = String(ans || "").trim().toUpperCase() === String(s.kunci || "").trim().toUpperCase();
       if (isBenar) autoBenar += 1;
+    } else if (s.tipe === "PGK_MCMA") {
+      autoTotal += 1;
+      const kunciArr = [
+        ...new Set(
+          String(s.kunci || "")
+            .toUpperCase()
+            .split(",")
+            .map(x => x.trim())
+            .filter(Boolean)
+        )
+      ].sort();
+      const ansArr = Array.isArray(ans)
+        ? [...new Set(ans.map(x => String(x).trim().toUpperCase()))].sort()
+        : [];
+      isBenar =
+        kunciArr.length > 0 &&
+        kunciArr.length === ansArr.length &&
+        kunciArr.every((v, i) => v === ansArr[i]);
+      if (isBenar) autoBenar += 1;
+      displayAns = ansArr.join(", ") || "-";
+      displayKunci = kunciArr.join(", ");
     } else if (s.tipe === "MENJODOHKAN") {
       autoTotal += 1;
       const pairs = Array.isArray(s.opsi) ? s.opsi : [];
@@ -680,6 +818,18 @@ async function submitUjian(isAuto = false) {
         .join("; ");
       isBenar = allMatch;
       if (isBenar) autoBenar += 1;
+      displayKunci = pairs.map(p => `${p.kiri} → ${p.kanan}`).join("; ");
+    } else if (s.tipe === "MENGURUTKAN") {
+      autoTotal += 1;
+      const correctOrder = Array.isArray(s.opsi) ? s.opsi : [];
+      const studentOrder = Array.isArray(ans) ? ans : [];
+      isBenar =
+        correctOrder.length > 0 &&
+        studentOrder.length === correctOrder.length &&
+        correctOrder.every((v, i) => String(v).trim() === String(studentOrder[i]).trim());
+      if (isBenar) autoBenar += 1;
+      displayAns = studentOrder.length > 0 ? studentOrder.join(" → ") : "-";
+      displayKunci = correctOrder.join(" → ");
     } else if (s.tipe === "ISIAN") {
       hasEsai = true;
     }
@@ -689,7 +839,7 @@ async function submitUjian(isAuto = false) {
       tipe: s.tipe,
       teks: s.teks,
       jawabanSiswa: String(displayAns || "-"),
-      kunci: s.tipe === "MENJODOHKAN" ? (s.opsi || []).map(p => `${p.kiri} → ${p.kanan}`).join("; ") : s.kunci || "",
+      kunci: displayKunci,
       benar: isBenar,
       penjelasan: s.penjelasan || ""
     };
@@ -840,8 +990,11 @@ Object.assign(window, {
   resumeActiveCBT,
   lihatHasilUjian,
   jawabPG,
+  toggleJawabMCMA,
   jawabIsian,
   jawabJodoh,
+  geserUrutan,
+  konfirmasiUrutan,
   toggleRagu,
   lompatSoal,
   pindahSoal,
