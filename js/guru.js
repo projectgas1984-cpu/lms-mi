@@ -49,28 +49,120 @@ async function ensureCropperJs() {
   await loadScriptOnce(CROPPER_JS);
 }
 
+function toSuperscriptText(raw) {
+  const clean = raw.trim();
+  if (!clean) return "";
+  const supMap = {
+    "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴",
+    "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹",
+    "+": "⁺", "-": "⁻", "=": "⁼", "(": "⁽", ")": "⁾",
+    "n": "ⁿ", "i": "ⁱ"
+  };
+  const chars = [...clean];
+  if (chars.every(ch => ch === " " || supMap[ch])) {
+    return chars.map(ch => supMap[ch] || "").join("");
+  }
+  return clean.length === 1 ? `^${clean}` : `^(${clean})`;
+}
+
 async function extractLinesFromPDF(pdf) {
   const allLines = [];
+
   for (let p = 1; p <= pdf.numPages; p++) {
     const page = await pdf.getPage(p);
     const content = await page.getTextContent();
-    const rowsMap = new Map();
+    const rawItems = (content.items || [])
+      .map(it => {
+        const str = it.str || "";
+        const x = it.transform ? it.transform[4] : 0;
+        const y = it.transform ? it.transform[5] : 0;
+        const fontSize = it.transform
+          ? Math.hypot(it.transform[0], it.transform[1]) || it.height || 11
+          : it.height || 11;
+        return { str, x, y, width: it.width || 0, fontSize, isSup: false };
+      })
+      .filter(it => it.str.trim() !== "");
 
-    for (const item of content.items) {
-      const str = item.str;
-      if (!str || !str.trim()) continue;
-      const y = Math.round(item.transform[5] / 3) * 3;
-      if (!rowsMap.has(y)) rowsMap.set(y, []);
-      rowsMap.get(y).push({ x: item.transform[4], text: str });
+    if (rawItems.length === 0) continue;
+
+    // Hitung ukuran font dominan pada halaman
+    const sizes = rawItems.map(it => it.fontSize).sort((a, b) => a - b);
+    const medianFont = sizes[Math.floor(sizes.length / 2)] || 11;
+
+    // Pisahkan teks normal dan kandidat teks kecil (potensi pangkat)
+    const normalItems = [];
+    const smallItems = [];
+    for (const it of rawItems) {
+      if (it.fontSize < medianFont * 0.84 && it.str.trim().length <= 8) {
+        smallItems.push(it);
+      } else {
+        normalItems.push(it);
+      }
     }
 
-    const sortedYs = [...rowsMap.keys()].sort((a, b) => b - a);
-    for (const y of sortedYs) {
-      const rowItems = rowsMap.get(y).sort((a, b) => a.x - b.x);
-      const lineText = rowItems.map(i => i.text).join(" ").replace(/\s+/g, " ").trim();
-      if (lineText) allLines.push(lineText);
+    // Tahap 1: Kelompokkan teks normal menjadi baris dasar
+    normalItems.sort((a, b) => b.y - a.y || a.x - b.x);
+    const lines = [];
+    for (const it of normalItems) {
+      let target = lines.find(l => Math.abs(l.y - it.y) <= medianFont * 0.45);
+      if (!target) {
+        target = { y: it.y, baseFont: it.fontSize, items: [] };
+        lines.push(target);
+      }
+      target.items.push(it);
+    }
+
+    // Tahap 2: Tempelkan angka/huruf kecil (superscript) ke baris induknya
+    for (const sup of smallItems) {
+      let bestLine = null;
+      let bestDist = Infinity;
+
+      for (const l of lines) {
+        const dy = sup.y - l.y; // positif berarti berada di atas baseline
+        if (dy >= -l.baseFont * 0.25 && dy <= l.baseFont * 0.9) {
+          const dist = Math.abs(dy);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestLine = l;
+          }
+        }
+      }
+
+      if (bestLine) {
+        if (sup.y - bestLine.y > bestLine.baseFont * 0.16) {
+          sup.isSup = true;
+        }
+        bestLine.items.push(sup);
+      } else {
+        lines.push({ y: sup.y, baseFont: sup.fontSize, items: [sup] });
+      }
+    }
+
+    // Tahap 3: Urutkan baris atas-ke-bawah dan item kiri-ke-kanan
+    lines.sort((a, b) => b.y - a.y);
+
+    for (const l of lines) {
+      l.items.sort((a, b) => a.x - b.x);
+      let lineText = "";
+      let prevEndX = null;
+
+      for (const it of l.items) {
+        if (it.isSup) {
+          lineText += toSuperscriptText(it.str);
+        } else {
+          if (prevEndX !== null && it.x - prevEndX > l.baseFont * 0.16) {
+            lineText += " ";
+          }
+          lineText += it.str.trim();
+        }
+        prevEndX = it.x + it.width;
+      }
+
+      const cleaned = lineText.replace(/\s+/g, " ").trim();
+      if (cleaned) allLines.push(cleaned);
     }
   }
+
   return allLines;
 }
 
@@ -565,7 +657,7 @@ export async function handleScanLKS(e) {
   const fName = (file.name || "").toLowerCase();
   const isPdf = file.type === "application/pdf" || fName.endsWith(".pdf");
 
- if (isPdf) {
+  if (isPdf) {
     showLoading("Membaca teks PDF...");
     try {
       await ensurePdfJs();
@@ -591,7 +683,6 @@ export async function handleScanLKS(e) {
       }
 
       // Jika bukan template Aiken-MI (misalnya LKS tabel/matematika/gambar), lanjut scan visual AI
-
       const total = pdf.numPages;
       let totalAdded = 0;
 
