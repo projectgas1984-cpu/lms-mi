@@ -86,6 +86,7 @@ function parseAikenMIFromLines(lines) {
   const soalList = [];
   let current = null;
   let lastField = "";
+  let lastOpsiIdx = -1;
   let sharedBacaan = null;
   let collectingSharedBacaan = false;
 
@@ -133,6 +134,7 @@ function parseAikenMIFromLines(lines) {
       pushCurrent();
       current = null;
       lastField = "";
+      lastOpsiIdx = -1;
       sharedBacaan = {
         start: Number(matchBacaanRange[1]),
         end: Number(matchBacaanRange[2]),
@@ -167,6 +169,7 @@ function parseAikenMIFromLines(lines) {
         bobot: 10
       };
       lastField = "teks";
+      lastOpsiIdx = -1;
       continue;
     }
 
@@ -182,6 +185,7 @@ function parseAikenMIFromLines(lines) {
       if (current) {
         current.bacaan = matchBacaanTag[1].trim();
         lastField = "bacaan";
+        lastOpsiIdx = -1;
       } else {
         sharedBacaan = { start: 1, end: 999, text: matchBacaanTag[1].trim(), hasBody: true };
         collectingSharedBacaan = true;
@@ -197,6 +201,7 @@ function parseAikenMIFromLines(lines) {
       const idx = matchOpsi[1].toUpperCase().charCodeAt(0) - 65;
       current.opsi[idx] = matchOpsi[2].trim();
       lastField = "opsi";
+      lastOpsiIdx = idx;
       continue;
     }
 
@@ -208,6 +213,7 @@ function parseAikenMIFromLines(lines) {
       current.tipe = t;
       if (current.tipe === "ISIAN") current.opsi = [];
       lastField = "tipe";
+      lastOpsiIdx = -1;
       continue;
     }
 
@@ -222,6 +228,7 @@ function parseAikenMIFromLines(lines) {
         current.kunci = val;
       }
       lastField = "kunci";
+      lastOpsiIdx = -1;
       continue;
     }
 
@@ -229,6 +236,7 @@ function parseAikenMIFromLines(lines) {
     if (matchBahasan) {
       current.penjelasan = matchBahasan[1].trim();
       lastField = "penjelasan";
+      lastOpsiIdx = -1;
       continue;
     }
 
@@ -236,6 +244,7 @@ function parseAikenMIFromLines(lines) {
     if (matchPasangan && current.tipe === "MENJODOHKAN") {
       current._rawPasangan = matchPasangan[1].trim();
       lastField = "pasangan";
+      lastOpsiIdx = -1;
       continue;
     }
 
@@ -243,11 +252,14 @@ function parseAikenMIFromLines(lines) {
     if (matchUrutan && current.tipe === "MENGURUTKAN") {
       current._rawUrutan = matchUrutan[1].trim();
       lastField = "urutan";
+      lastOpsiIdx = -1;
       continue;
     }
 
-    // 6. Sambung baris lanjutan (termasuk PASANGAN & URUTAN multi-baris)
-    if (lastField === "pasangan") {
+    // 6. Sambung baris lanjutan (termasuk opsi A-D multi-baris)
+    if (lastField === "opsi" && lastOpsiIdx >= 0) {
+      current.opsi[lastOpsiIdx] += " " + line;
+    } else if (lastField === "pasangan") {
       current._rawPasangan += " " + line;
     } else if (lastField === "urutan") {
       current._rawUrutan += " " + line;
