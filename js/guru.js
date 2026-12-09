@@ -565,14 +565,21 @@ export async function handleScanLKS(e) {
   const fName = (file.name || "").toLowerCase();
   const isPdf = file.type === "application/pdf" || fName.endsWith(".pdf");
 
-  if (isPdf) {
+ if (isPdf) {
     showLoading("Membaca teks PDF...");
     try {
       await ensurePdfJs();
       const buf = await file.arrayBuffer();
       const pdf = await window.pdfjsLib.getDocument({ data: buf }).promise;
       const lines = await extractLinesFromPDF(pdf);
-      const parsedAiken = parseAikenMIFromLines(lines);
+
+      // Hanya pakai parser teks jika PDF benar-benar memakai format template Aiken-MI
+      const hasAikenMarkers = lines.some(
+        l =>
+          /^(?:TIPE|KUNCI|JAWABAN|ANSWER|PASANGAN|URUTAN)\s*:/i.test(l.trim()) ||
+          /^[A-D][.)]\s+/i.test(l.trim())
+      );
+      const parsedAiken = hasAikenMarkers ? parseAikenMIFromLines(lines) : [];
 
       if (parsedAiken.length > 0) {
         draftSoal = [...draftSoal, ...parsedAiken];
@@ -582,6 +589,8 @@ export async function handleScanLKS(e) {
         showToast(`Berhasil membaca ${parsedAiken.length} soal langsung dari teks PDF!`);
         return;
       }
+
+      // Jika bukan template Aiken-MI (misalnya LKS tabel/matematika/gambar), lanjut scan visual AI
 
       const total = pdf.numPages;
       let totalAdded = 0;
