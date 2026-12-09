@@ -85,22 +85,19 @@ async function extractLinesFromPDF(pdf) {
 
     if (rawItems.length === 0) continue;
 
-    // Hitung ukuran font dominan pada halaman
     const sizes = rawItems.map(it => it.fontSize).sort((a, b) => a - b);
     const medianFont = sizes[Math.floor(sizes.length / 2)] || 11;
 
-    // Pisahkan teks normal dan kandidat teks kecil (potensi pangkat)
     const normalItems = [];
     const smallItems = [];
     for (const it of rawItems) {
-      if (it.fontSize < medianFont * 0.84 && it.str.trim().length <= 8) {
+      if (it.fontSize < medianFont * 0.88 && it.str.trim().length <= 8) {
         smallItems.push(it);
       } else {
         normalItems.push(it);
       }
     }
 
-    // Tahap 1: Kelompokkan teks normal menjadi baris dasar
     normalItems.sort((a, b) => b.y - a.y || a.x - b.x);
     const lines = [];
     for (const it of normalItems) {
@@ -112,13 +109,12 @@ async function extractLinesFromPDF(pdf) {
       target.items.push(it);
     }
 
-    // Tahap 2: Tempelkan angka/huruf kecil (superscript) ke baris induknya
     for (const sup of smallItems) {
       let bestLine = null;
       let bestDist = Infinity;
 
       for (const l of lines) {
-        const dy = sup.y - l.y; // positif berarti berada di atas baseline
+        const dy = sup.y - l.y;
         if (dy >= -l.baseFont * 0.25 && dy <= l.baseFont * 0.9) {
           const dist = Math.abs(dy);
           if (dist < bestDist) {
@@ -129,31 +125,44 @@ async function extractLinesFromPDF(pdf) {
       }
 
       if (bestLine) {
-        if (sup.y - bestLine.y > bestLine.baseFont * 0.16) {
-          sup.isSup = true;
-        }
         bestLine.items.push(sup);
       } else {
         lines.push({ y: sup.y, baseFont: sup.fontSize, items: [sup] });
       }
     }
 
-    // Tahap 3: Urutkan baris atas-ke-bawah dan item kiri-ke-kanan
     lines.sort((a, b) => b.y - a.y);
 
     for (const l of lines) {
       l.items.sort((a, b) => a.x - b.x);
+
+      const lineSizes = l.items.map(it => it.fontSize).sort((a, b) => a - b);
+      const lineMaxFont = lineSizes[lineSizes.length - 1] || l.baseFont;
+      const mainItems = l.items.filter(it => it.fontSize >= lineMaxFont * 0.88);
+      const baseYs = (mainItems.length ? mainItems : l.items).map(it => it.y).sort((a, b) => a - b);
+      const baseY = baseYs[Math.floor(baseYs.length / 2)] || l.y;
+
       let lineText = "";
       let prevEndX = null;
 
-      for (const it of l.items) {
+      for (let i = 0; i < l.items.length; i++) {
+        const it = l.items[i];
+        const trimmed = it.str.trim();
+        const isRaised = it.y - baseY > lineMaxFont * 0.08;
+        const isSmaller = it.fontSize < lineMaxFont * 0.88;
+        const isShortMath = trimmed.length <= 8 && /^[0-9+\-=()ni]+$/i.test(trimmed);
+
+        if (i > 0 && isRaised && (isSmaller || (it.y - baseY > lineMaxFont * 0.18 && isShortMath))) {
+          it.isSup = true;
+        }
+
         if (it.isSup) {
           lineText += toSuperscriptText(it.str);
         } else {
-          if (prevEndX !== null && it.x - prevEndX > l.baseFont * 0.16) {
+          if (prevEndX !== null && it.x - prevEndX > lineMaxFont * 0.16) {
             lineText += " ";
           }
-          lineText += it.str.trim();
+          lineText += trimmed;
         }
         prevEndX = it.x + it.width;
       }
